@@ -1,0 +1,136 @@
+namespace workbench
+
+priv const PLACE_ROW: i32 = 32
+priv const DRIVE_ROW: i32 = 58
+priv const PLACE_HEADING: i32 = 32
+
+priv fn places_button(b: Rect) -> Rect {
+    rect(b.x+4,b.y,std.num.min(28,b.w-4),BAR_HEIGHT)
+}
+
+priv fn paint_places_button(a: App, p: Pane) needs { Native } {
+    let b = places_button(p.box)
+    if b.w<24 { return }
+    let opened = a.mode=="places" && p.id==a.focus
+    let hover = a.mode=="" && inside(b,a.mouse.x,a.mouse.y)
+    if opened || hover {
+        let bg:u32 = if opened { 0x344668 } else { 0x353d57 }
+        fill(b.x+2,b.y+3,b.w-4,b.h-7,bg)
+        fill(b.x+3,b.y+2,b.w-6,b.h-5,bg)
+    }
+    Native.icon(if opened || hover { "PlacesActive" } else { "Places" },"",rect(b.x+6,b.y+6,15,15))
+    if p.box.w>34 { fill(b.x+b.w+1,b.y+6,1,b.h-12,0x40465c) }
+}
+
+priv fn scroll_places(mut a: App, up: bool) {
+    let n=a.choices.len()
+    if n==0 { return }
+    if up {
+        if a.top==0 { return }
+        a.top-=1
+    } else {
+        if a.choices[n-1].box.h>0 || a.top+1>=n { return }
+        a.top+=1
+    }
+    a.hot=a.top
+}
+
+priv fn places_height(first: u64, end: u64, count: u64) -> i32 {
+    let pins = std.num.min(count,end)-std.num.min(count,first)
+    let drives = end-first-pins
+    let h:i32 = 0
+    if pins>0 { h+=PLACE_HEADING+pins.to_i32()*PLACE_ROW }
+    if drives>0 { h+=PLACE_HEADING+drives.to_i32()*DRIVE_ROW }
+    h
+}
+
+priv fn places_heading(title: str, panel: Rect, y: i32) needs { Native } {
+    let center = y+PLACE_HEADING/2
+    Native.text(title,panel.x+15,center,panel.w-30,1,0x9ca8c6)
+    let line = Native.measure(title,1)+26
+    fill(panel.x+line,center,panel.w-line-15,1,0x3a4056)
+}
+
+priv fn paint_place(item: Choice, drive: bool, hot: bool, current: bool) needs { Native } {
+    let b = item.box
+    let x = b.x+35
+    let width = b.w-46
+    let center = b.y+b.h/2
+    if hot { Native.fill(b,0x354566) }
+    if current { fill(b.x,b.y+6,2,b.h-12,0x8bb4fa) }
+    Native.icon(item.icon,"",rect(b.x+10,center-7,15,15))
+    let fg:u32 = if hot { 0xf0f5ff } else if current { 0xa5caff } else { 0xd5dbef }
+    if !drive {
+        text(item.label,x,center,width,fg)
+        return
+    }
+    let locked = item.cmd=="locked"
+    text(item.label,x,center-14,if locked { width-24 } else { width },fg)
+    if locked { Native.icon("Lock","",rect(x+width-15,center-7,15,15)) }
+    if item.usage>=0 {
+        fill(x,center-1,width,3,if hot {0x556685} else {0x434961})
+        fill(x,center-1,(width*item.usage+500)/1000,3,if item.usage>=900 {0xf4a787} else {0x8bb4fa})
+    }
+    text(item.hint,x,center+13,if locked { width-24 } else { width },if hot {0xc1d3f7} else {0xa2adc9})
+}
+
+priv fn paint_places(mut a: App) needs { Native } {
+    let anchor = places_button(a.panes[a.focus].box)
+    let n = a.choices.len()
+    let pins = a.place_count
+    let search = a.edit.text!="" || a.composition!=""
+    let header = if search { PALETTE_HEADER } else { 0 }
+    let status = n==0 || (!search && n==pins)
+    let body = places_height(0,n,pins)+if status { PLACE_HEADING+PLACE_ROW } else { 0 }
+    let width = std.num.min(272,Native.width()-12)
+    let x = std.num.clamp(anchor.x,4,Native.width()-width-4)
+    let below = Native.height()-anchor.y-anchor.h-8
+    let above = anchor.y-8
+    let up = below<240 && above>below
+    let room = std.num.max(PLACE_HEADING+DRIVE_ROW,std.num.max(0,if up { above } else { below })-header-12)
+    let height = std.num.min(room,body)+header+12
+    let origin = if up { anchor.y-height-4 } else { anchor.y+anchor.h+4 }
+    let y = std.num.clamp(origin,4,std.num.max(4,Native.height()-height-4))
+    let panel = rect(x,y,width,height)
+    a.popup=panel
+    Native.panel(panel)
+    if search {
+        paint_edit(a.edit,overlay_field(panel,a.mode),a.composition,"")
+        fill(x+1,y+header,width-2,1,0x3a4056)
+    }
+    // Keep the section title with the focused row, even in a short bottom pane.
+    if body<=room { a.top=0 }
+    if a.hot<a.top { a.top=a.hot }
+    while a.top<a.hot && places_height(a.top,a.hot+1,pins)>room { a.top+=1 }
+    let yy = y+header+6
+    let bottom = y+height-6
+    let here = "cd ${a.panes[a.focus].path}"
+    let end = a.top
+    for i in 0..n {
+        a.choices[i].box=Rect {}
+        if i!=end { continue }
+        let drive = i>=pins
+        let h = if drive { DRIVE_ROW } else { PLACE_ROW }
+        let title = i==a.top || i==pins
+        if yy+h+(if title { PLACE_HEADING } else { 0 })>bottom { continue }
+        if title {
+            places_heading(if drive { "DEVICES" } else { "PLACES" },panel,yy)
+            yy+=PLACE_HEADING
+        }
+        a.choices[i].box=rect(x+6,yy,width-12,h)
+        paint_place(a.choices[i],drive,i==a.hot,a.choices[i].cmd==here)
+        yy+=h
+        end=i+1
+    }
+    if status && yy+PLACE_HEADING+PLACE_ROW<=bottom {
+        places_heading(if search { "PLACES" } else { "DEVICES" },panel,yy)
+        let message = if a.device_busy { "Looking for devices…" } else if search { "No results" } else { "No devices found" }
+        text(message,x+15,yy+PLACE_HEADING+PLACE_ROW/2,width-30,0x9ca8c6)
+    }
+    if n>0 && (a.top>0 || end<n) {
+        let track = height-header-12
+        let thumb = std.num.max(8,track*(end-a.top).to_i32()/n.to_i32())
+        let offset = (track-thumb)*a.top.to_i32()/std.num.max(1,(n-end+a.top).to_i32())
+        fill(x+width-5,y+header+6+offset,2,thumb,0x667695)
+    }
+}

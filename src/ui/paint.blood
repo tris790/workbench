@@ -47,7 +47,9 @@ priv fn paint_bar(a: App,p: Pane) needs { Native } {
     let editing = active && a.mode=="path"
     fill(b.x,b.y,b.w,BAR_HEIGHT,if active { 0x272c40 } else { 0x232534 })
     fill(b.x,b.y+BAR_HEIGHT-1,b.w,1,if editing { 0x92b9ff } else if active { 0x526486 } else { 0x303243 })
+    paint_places_button(a,p)
     let field = path_box(b)
+    if field.w==0 { return }
     if editing { paint_edit(a.edit,field,a.composition,"");return }
     let name = leaf(p.path)
     let prefix = p.path[0..p.path.len()-name.len()].clone()
@@ -131,7 +133,7 @@ priv fn menu_rows() -> u64 needs { Native } {
 }
 
 priv fn overlay_field(panel: Rect, mode: str) -> Rect {
-    if mode is "palette" | "devices" { return rect(panel.x+12,panel.y,panel.w-24,PALETTE_HEADER) }
+    if searchable(mode) { return rect(panel.x+12,panel.y,panel.w-24,PALETTE_HEADER) }
     rect(panel.x+12,panel.y+35,panel.w-24,32)
 }
 
@@ -241,7 +243,8 @@ priv fn paint(mut a: App) needs { Native } {
         } else { Native.visual(rect(r.x+1,r.y+BAR_HEIGHT,r.w-1,r.h-BAR_HEIGHT)) }
     }
     if a.drop!="" { Native.fill(dock_box(a.panes[a.to].box,a.drop),0x447cabff) }
-    if a.mode!="" && a.mode!="path" { paint_overlay(mut a) }
+    if a.mode=="places" { paint_places(mut a) }
+    else if a.mode!="" && a.mode!="path" { paint_overlay(mut a) }
     if a.notice!="" || a.working {
         let msg=if a.working { "${get("progress")}    Ctrl+. to cancel" } else { a.notice.clone() }
         let w=std.num.min(Native.width()-24,Native.measure(msg,0)+26)

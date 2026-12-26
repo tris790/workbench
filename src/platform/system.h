@@ -4,6 +4,8 @@
 
 typedef struct {
     char label[256], detail[256], path[4096];
+    const char *kind; // Drive, USB, Phone or Network. Static storage.
+    uint64_t free_bytes, total_bytes; // Zero total means capacity unavailable.
     bool read_only;
 } Device;
 

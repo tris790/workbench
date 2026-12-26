@@ -31,6 +31,7 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | `mkdir NAME`, `rename NAME`, `copy`, `cut`, `paste`, `trash`, `cancel` | File operations on the active pane. Paste targets the displayed directory. Wait after each submitted job |
 | `delete`, then `confirm` | Request and confirm permanent deletion. `key Escape` dismisses the prompt |
 | `palette [SEARCH]`, `devices`, `context`, `action 0` | Open commands and menus or invoke a configured action by zero-based index |
+| `places [SEARCH]` | Open quick navigation for the focused pane. Use `wait` to include drives, `state` to read choices and `key Enter` to open the highlighted result |
 | `key Ctrl+L`, `text VALUE`, `key Enter` | Drive the normal key and text handlers, including path and filter editing |
 | `click X Y`, `right X Y`, `down X Y`, `motion X Y`, `up X Y`, `wheel X Y DELTA` | Use logical window coordinates for pointer interactions |
 | `capture PATH` | Save the current frame to a new PNG file. Existing files are protected |

@@ -46,6 +46,7 @@ extern service Native {
     fn task() -> i32 = "host_task"
     fn preview(op: [u8], value: f64, x: i32, y: i32) -> f64 = "host_preview"
     fn devices() -> i32 = "host_devices"
+    fn disk_usage(index: i32) -> i32 = "host_disk_usage"
     fn begin() = "host_begin"
     fn present() = "host_present"
     fn fill(box: Rect, color: u32) = "host_fill"

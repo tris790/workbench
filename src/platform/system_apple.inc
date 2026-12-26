@@ -15,17 +15,39 @@ bool open_default(const char *path, char *error, int capacity) {
     return result(status == noErr || SDL_SetError("Cannot open file (%d)", (int)status), error, capacity);
 }
 
+static bool removable(const char *path) {
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path,
+                                                           (CFIndex)strlen(path), true);
+    if (!url) return false;
+    CFBooleanRef value = NULL;
+    bool yes = CFURLCopyResourcePropertyForKey(url, kCFURLVolumeIsRemovableKey, &value, NULL) &&
+               value && CFBooleanGetValue(value);
+    if (value) CFRelease(value);
+    CFRelease(url);
+    return yes;
+}
+
 static void mounted(Devices *dev) {
-    add_device(dev, "System", "/", "/", false);
+    Device *root = add_device(dev, "Drive", "System", "/", "/", false);
     int count = getfsstat(NULL, 0, MNT_NOWAIT);
     if (count <= 0) return;
     struct statfs *volumes = calloc((size_t)count, sizeof(*volumes));
     if (!volumes) return;
     count = getfsstat(volumes, (int)(sizeof(*volumes) * (size_t)count), MNT_NOWAIT);
     for (int i = 0; i < count; i++) {
-        const char *path = volumes[i].f_mntonname;
-        if (!strncmp(path, "/Volumes/", 9))
-            add_device(dev, path + 9, path, path, (volumes[i].f_flags & MNT_RDONLY) != 0);
+        const struct statfs *fs = &volumes[i];
+        const char *path = fs->f_mntonname;
+        bool local = (fs->f_flags & MNT_LOCAL) != 0;
+        bool ro = (fs->f_flags & MNT_RDONLY) != 0;
+        Device *d = NULL;
+        if (root && !strcmp(path, "/")) {
+            d = root;
+            d->read_only = ro;
+        } else if (!strncmp(path, "/Volumes/", 9)) {
+            const char *kind = !local ? "Network" : removable(path) ? "USB" : "Drive";
+            d = add_device(dev, kind, path + 9, path, path, ro);
+        }
+        if (local && d) capacity(d, fs->f_blocks, fs->f_bavail, fs->f_bsize);
     }
     free(volumes);
 }

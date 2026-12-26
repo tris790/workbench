@@ -41,6 +41,7 @@ static SDL_AtomicInt closing;
 static SDL_Semaphore *ack;
 static char *settings, *config, *line, *home, *cwd, *clipboard;
 static bool config_ready;
+static const char *downloads, *pictures, *documents;
 typedef struct {
     Device entries[128];
     int count;
@@ -56,6 +57,10 @@ static void publish(int code, void *data) {
 }
 static int SDLCALL monitor(void *unused) {
     (void)unused;
+    // Resolve redirected/localized folders off the UI thread, before the first config event.
+    downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
+    pictures = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
+    documents = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
     SDL_PathInfo prior = {0};
     bool first = true;
     while (!SDL_GetAtomicInt(&closing)) {
@@ -130,6 +135,13 @@ static int SDLCALL commands(void *stream) {
             break;
         }
         publish(COMMAND, SDL_strdup(buf));
+        // The controller can keep stdin open until the process exits. Another
+        // fgets after quit would hold the stream lock during libc shutdown.
+        if (!strcmp(buf, "quit") || !strncmp(buf, "quit ", 5)) {
+            if (f != stdin)
+                fclose(f);
+            return 0;
+        }
         SDL_WaitSemaphore(ack);
         if (SDL_GetAtomicInt(&closing))
             return 0;
@@ -141,18 +153,27 @@ static int SDLCALL commands(void *stream) {
         publish(COMMAND, SDL_strdup("quit"));
     return 0;
 }
-static void start(SDL_ThreadFunction fn, const char *name, void *data) {
+static bool start(SDL_ThreadFunction fn, const char *name, void *data) {
     SDL_Thread *t = SDL_CreateThread(fn, name, data);
     if (t)
         SDL_DetachThread(t);
     else
         SDL_Log("Cannot start %s: %s", name, SDL_GetError());
+    return t != NULL;
 }
 void read_script(void *file) {
     start(commands, "commands", file);
 }
 int host_devices(void) {
     return mounted ? mounted->count : 0;
+}
+int host_disk_usage(int index) {
+    if (index < 0 || index >= host_devices())
+        return -1;
+    Device *d = &mounted->entries[index];
+    if (!d->total_bytes)
+        return -1;
+    return (int)SDL_round(1000.0 * (1.0 - (double)SDL_min(d->free_bytes, d->total_bytes) / d->total_bytes));
 }
 void services_start(void) {
     message = SDL_RegisterEvents(1);
@@ -263,8 +284,15 @@ static void open_config(void) {
 }
 uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capacity) {
     const char *v = "";
+    char space[32];
     if (IS(key, "home"))
         v = home;
+    else if (config_ready && IS(key, "Downloads"))
+        v = downloads;
+    else if (config_ready && IS(key, "Pictures"))
+        v = pictures;
+    else if (config_ready && IS(key, "Documents"))
+        v = documents;
     else if (IS(key, "cwd"))
         v = cwd;
     else if (IS(key, "start"))
@@ -307,6 +335,12 @@ uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capa
             v = d->detail;
         if (IS(key, "mount"))
             v = d->path;
+        if (IS(key, "device-kind"))
+            v = d->kind;
+        if (IS(key, "device-free") && d->total_bytes) {
+            format_bytes(space, sizeof space, d->free_bytes);
+            v = space;
+        }
     }
     size_t n = v ? strlen(v) : 0;
     if (n && n <= capacity)
@@ -329,8 +363,10 @@ bool host_send(SLICE(key), SLICE(value)) {
         return reply != NULL;
     }
     if (IS(key, "devices")) {
-        if (SDL_CompareAndSwapAtomicInt(&device_scan, 0, 1))
-            start(scan_devices, "devices", NULL);
+        if (SDL_CompareAndSwapAtomicInt(&device_scan, 0, 1) && !start(scan_devices, "devices", NULL)) {
+            SDL_SetAtomicInt(&device_scan, 0);
+            return false;
+        }
         return true;
     }
     if (IS(key, "cancel")) {

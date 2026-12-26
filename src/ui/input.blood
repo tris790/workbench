@@ -16,7 +16,7 @@ priv fn step_choice(mut a: App, prior: bool) needs { Native } {
         a.hot=if prior { (a.hot+n-1)%n } else { (a.hot+1)%n }
         if a.choices[a.hot].cmd!="-" { break }
     }
-    if a.mode!="context" {
+    if a.mode=="palette" || a.mode=="devices" {
         let size=menu_rows()
         if a.hot<a.top { a.top=a.hot }
         if a.hot>=a.top+size { a.top=a.hot+1-size }
@@ -67,7 +67,7 @@ priv fn type_in(mut a: App, s: str) needs { Native } {
         filter(mut a.panes[a.focus],q,a.home,a.settings.hidden)
     } else if a.mode!="context" && a.mode!="delete" {
         replace_text(mut a.edit,s)
-        if a.mode is "palette" | "devices" { choices(mut a) }
+        if searchable(a.mode) { choices(mut a) }
     }
 }
 
@@ -87,12 +87,13 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
     }
     if a.composition!="" { return }
     if a.mode!="" {
+        if a.mode=="places" && (a.keys.get(key) ?? "")=="places" { dismiss(mut a);return }
         if key=="Enter" { accept(mut a);return }
-        if a.mode is "context" | "devices" | "palette" {
+        if a.mode=="context" || searchable(a.mode) {
             if key is "Up" | "Shift+Tab" | "Down" | "Tab" { step_choice(mut a,key=="Up" || key=="Shift+Tab");return }
             if a.mode=="context" { return }
         }
-        if a.mode!="delete" && edit_key(mut a.edit,key) && (a.mode=="palette" || a.mode=="devices") { choices(mut a) }
+        if a.mode!="delete" && edit_key(mut a.edit,key) && searchable(a.mode) { choices(mut a) }
         return
     }
     let shift=key.starts_with("Shift+")
@@ -149,7 +150,11 @@ priv fn edit_click(mut e: Edit, box: Rect, x: i32, extend: bool) needs { Native 
     if !extend { e.anchor=at }
 }
 
-priv fn path_box(b: Rect) -> Rect { rect(b.x+10,b.y,b.w-20,BAR_HEIGHT) }
+priv fn path_box(b: Rect) -> Rect {
+    let button=places_button(b)
+    let left=button.x+button.w+9
+    rect(left,b.y,b.x+b.w-left-10,BAR_HEIGHT)
+}
 
 priv fn filter_box(b: Rect) -> Rect { rect(b.x+30,b.y+b.h-BAR_HEIGHT,b.w-39,BAR_HEIGHT) }
 
@@ -160,6 +165,20 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
     a.mouse=e
     a.drag=""
     a.dirty=true
+    if !right && (a.mode is "" | "path" | "places") && !(a.preview && inside(a.preview_box,x,y)) &&
+        !(a.mode=="places" && inside(a.popup,x,y)) {
+        for id in a.order {
+            let b=a.panes[id].box
+            if b.w>=28 && b.h>=BAR_HEIGHT && inside(places_button(b),x,y) {
+                let close=a.mode=="places" && a.focus==id
+                dismiss(mut a)
+                a.focus=id
+                a.preview_focus=false
+                if !close { overlay(mut a,"places","") }
+                return
+            }
+        }
+    }
     if a.mode!="" {
         if a.mode=="path" {
             let b=path_box(a.panes[a.focus].box)
@@ -173,7 +192,7 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
             for i in 0..a.choices.len() {
                 if inside(a.choices[i].box,x,y) { a.hot=i;accept(mut a);return }
             }
-            if a.mode!="delete" && a.mode!="context" {
+            if a.mode!="delete" && a.mode!="context" && (a.mode!="places" || a.edit.text!="") {
                 let field = overlay_field(a.popup,a.mode)
                 if inside(field,x,y) { edit_click(mut a.edit,field,x,shift) }
             }
@@ -251,6 +270,7 @@ priv fn hover(a: App, e: Input) -> (i32,i32) {
     for id in a.order {
         let p=a.panes[id]
         if !inside(p.box,e.x,e.y) { continue }
+        if inside(places_button(p.box),e.x,e.y) { return (id.to_i32(),-4) }
         let r=list_box(p)
         if inside(r,e.x,e.y) { return (id.to_i32(),(e.y-r.y+p.pos.offset)/a.settings.row) }
         if p.query.text!="" && inside(filter_box(p.box),e.x,e.y) { return (id.to_i32(),-3) }
@@ -311,12 +331,14 @@ priv fn motion(mut a: App,e: Input) needs { Native } {
             if inside(a.choices[i].box,x,y) { a.hot=i }
         }
         a.dirty=was_dirty || previous!=a.hot
-        Native.cursor(if a.mode=="path" {1} else {0})
+        let button=a.mode=="places" && inside(places_button(b),x,y)
+        Native.cursor(if a.mode=="path" {1} else if button {4} else {0})
     } else {
         let cursor:i32=0
         for pane in a.order {
             let r=a.panes[pane].box
             if inside(r,x,y) && (y<r.y+BAR_HEIGHT || (a.panes[pane].query.text!="" && inside(filter_box(r),x,y))) { cursor=1 }
+            if inside(places_button(r),x,y) { cursor=4 }
         }
         for t in a.tiles {
             if t.axis>0 && inside(divider(t),x,y) { cursor=t.axis+1 }
@@ -331,7 +353,8 @@ priv fn wheel(mut a: App,e: Input) needs { Native } {
     a.dirty=true
     if e.wheel==0.0 { return }
     if a.mode!="" {
-        if a.mode!="path" { step_choice(mut a,e.wheel>0.0) }
+        if a.mode=="places" { scroll_places(mut a,e.wheel>0.0) }
+        else if a.mode!="path" { step_choice(mut a,e.wheel>0.0) }
         return
     }
     if a.preview && inside(a.preview_box,e.x,e.y) {
@@ -373,6 +396,7 @@ priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
             if a.mode is "context" | "palette" | "delete" | "rename" { dismiss(mut a) }
             a.settings=config.clone()
             register(mut a)
+            if a.mode=="places" { refresh_choices(mut a) }
             if change { refresh_all(mut a,true) }
             if a.was_loaded { notify(mut a,"Settings reloaded") }
             a.was_loaded=true
@@ -380,7 +404,7 @@ priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
         a.dirty=true
     } else if kind==12 {
         a.device_busy=false
-        if a.mode=="devices" || a.mode=="palette" { choices(mut a);a.dirty=true }
+        if searchable(a.mode) { refresh_choices(mut a) }
     } else if kind==13 { a.drag="";a.drop="";a.composition="";a.dirty=true }
     else if kind==14 { dismiss(mut a);browse_to(mut a,get("event")) }
     else if kind==15 { notify(mut a,get("event")) }

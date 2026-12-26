@@ -10,6 +10,7 @@ priv fn register(mut a: App) {
     a.keys = []
     command(mut a,"preview","Toggle preview","Space")
     command(mut a,"devices","Drives and devices","Alt+D")
+    command(mut a,"places","Quick navigation","Alt+P")
     command(mut a,"commit","Keep current search folder","Ctrl+Enter")
     command(mut a,"path","Edit path","Ctrl+L")
     command(mut a,"parent","Parent directory","Alt+Up")
@@ -77,13 +78,64 @@ priv fn device_scan(mut a: App) needs { Native } {
 
 priv fn enabled(flag: bool) -> str { if flag { "Visible" } else { "Hidden" } }
 
+priv fn searchable(mode: str) -> bool { mode is "palette" | "devices" | "places" }
+
+priv fn add_places(mut items: Vec<Choice>, a: App) needs { Native } {
+    for place in a.settings.places {
+        let raw = if place.path!="" { normalize(place.path,a.windows) } else if place.name=="Home" { "~" }
+            else { normalize(get(place.name),a.windows) }
+        let path = if raw=="" { join(a.home,place.name) }
+            else { resolve(a.home,raw,a.home,false) }
+        let icon = if path==a.home { "Home" } else if place.path=="" { place.name.clone() } else { "PlaceFolder" }
+        items.push(Choice {label:place.name.clone(),cmd:"cd $path",icon})
+    }
+}
+
+priv fn device_choice(index: i32, places: bool) -> Choice needs { Native } {
+    let path = fetch("mount",0,index)
+    let item = Choice {
+        label:fetch("device",0,index), hint:fetch("detail",0,index),
+        cmd:if path=="" { "locked" } else { "cd $path" }
+    }
+    if places {
+        item.icon=fetch("device-kind",0,index)
+        item.usage=Native.disk_usage(index)
+        if item.usage>=0 { item.hint="${fetch("device-free",0,index)} free" }
+        if path.len()==3 && path.ends_with(":/") && !item.label.ends_with(path[0..2]) { item.label.push(" (${path[0..2]})") }
+    }
+    item
+}
+
+priv fn append_matches(mut result: Vec<Choice>, items: Vec<Choice>, query: str) {
+    if query=="" {
+        for item in items { result.push(item.clone()) }
+        return
+    }
+    let labels: Vec<str> = []
+    for item in items { labels.push("${item.label} ${item.hint}") }
+    let m = fuzzy.Matcher.new(.Insensitive)
+    for hit in m.rank_lines(query,labels.view_of(),labels.len(),.Fuzzy) {
+        result.push(items[hit.index].clone())
+    }
+}
+
 priv fn choices(mut a: App) needs { Native } {
     let menu = a.mode == "context"
+    let places = a.mode == "places"
+    a.choices.clear()
+    a.hot = 0
+    a.top = 0
+    a.place_count = 0
     let p = a.focus
     let target = target_type(a.panes[p])
     let remote = a.panes[p].path.starts_with("mtp:/")
     let items: Vec<Choice> = []
-    if menu {
+    if places {
+        let pins: Vec<Choice> = []
+        add_places(mut pins,a)
+        append_matches(mut a.choices,pins,a.edit.text)
+        a.place_count = a.choices.len()
+    } else if menu {
         let actions: Vec<str> = if target == "current" {
             if remote { ["paste","-","copy-path"] } else { ["mkdir","paste","-","copy-path"] }
         } else if remote {
@@ -118,11 +170,10 @@ priv fn choices(mut a: App) needs { Native } {
     }
     if !menu {
         for i in 0..Native.devices().to_u64() {
-            let path = fetch("mount",0,i.to_i32())
-            items.push(Choice {label: fetch("device",0,i.to_i32()), hint: fetch("detail",0,i.to_i32()),cmd: if path == "" { "locked" } else { "cd $path" }})
+            items.push(device_choice(i.to_i32(),places))
         }
     }
-    if !remote && a.mode != "devices" {
+    if !remote && (menu || a.mode=="palette") {
         for i in 0..a.settings.shortcuts.len() {
             let item = a.settings.shortcuts[i]
             if item.targets.contains(target) {
@@ -130,28 +181,36 @@ priv fn choices(mut a: App) needs { Native } {
             }
         }
     }
-    a.choices.clear()
-    a.hot = 0
-    a.top = 0
-    if menu || a.edit.text == "" { a.choices = move items; return }
-    let labels: Vec<str> = []
-    for item in items { labels.push("${item.label} ${item.hint}") }
-    let m = fuzzy.Matcher.new(.Insensitive)
-    for hit in m.rank_lines(a.edit.text,labels.view_of(),labels.len(),.Fuzzy) {
-        a.choices.push(items[hit.index].clone())
+    if menu || (a.edit.text=="" && a.choices.is_empty()) { a.choices = move items }
+    else { append_matches(mut a.choices,items,a.edit.text) }
+}
+
+// A rescan can add, remove or reorder drives while a menu is open.
+priv fn refresh_choices(mut a: App) needs { Native } {
+    let previous=if a.hot<a.choices.len() { a.choices[a.hot].cmd.clone() } else { "" }
+    let top=a.top
+    choices(mut a)
+    for i in 0..a.choices.len() {
+        if a.choices[i].cmd==previous {
+            a.hot=i
+            a.top=std.num.min(top,i)
+            break
+        }
     }
+    a.dirty=true
 }
 
 priv fn overlay(mut a: App, mode: str, initial: str) needs { Native } {
     a.dialog_name=a.panes[a.focus].pos.name.clone()
     a.dialog_count=Native.picks(a.focus)
     a.mode = mode.clone()
+    if mode=="places" { a.preview_focus=false }
     a.edit = editor(initial,true)
     a.composition = ""
     a.choices.clear()
     a.hot = 0
-    if mode == "palette" || mode == "devices" { device_scan(mut a) }
-    if mode is "palette" | "context" | "devices" { choices(mut a) }
+    if searchable(mode) { device_scan(mut a) }
+    if searchable(mode) || mode=="context" { choices(mut a) }
 }
 
 priv fn sort_mode(key: str) -> i32 {
@@ -272,7 +331,7 @@ priv fn action(mut a: App, line: str) needs { Native } {
     let dest = current(a.panes[id])
     let hidden = a.settings.hidden
     a.dirty = true
-    if cmd is "palette" | "devices" | "context" | "path" {
+    if searchable(cmd) || cmd is "context" | "path" {
         let initial = if cmd == "path" { a.panes[id].path.clone() } else { arg.clone() }
         if cmd == "context" {
             a.origin_x = a.panes[id].box.x+50

@@ -6,6 +6,12 @@
   "showHidden": false,
   "thumbnails": true,
   "smoothScroll": true,
+  "places": [
+    { "name": "Home" },
+    { "name": "Downloads" },
+    { "name": "Pictures" },
+    { "name": "Documents" }
+  ],
   "keys": {},
   "actions": []
 }

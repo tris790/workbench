@@ -1,6 +1,7 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shellapi.h>
+#include <winioctl.h>
 #ifdef __MINGW32__
 #include <initguid.h>
 #endif
@@ -93,6 +94,26 @@ bool native_trash(const char *path) {
     return check_hr(hr, "Recycle Bin unavailable") && (!aborted || SDL_SetError("Recycling cancelled"));
 }
 
+// External SSDs often report DRIVE_FIXED. Ask the device for its bus
+// without opening it for data access or requesting elevated privileges.
+static bool usb_volume(wchar_t letter) {
+    wchar_t volume[] = L"\\\\.\\A:";
+    volume[4] = letter;
+    HANDLE h = CreateFileW(volume, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    STORAGE_PROPERTY_QUERY query = {.PropertyId = StorageDeviceProperty, .QueryType = PropertyStandardQuery};
+    union {
+        STORAGE_DEVICE_DESCRIPTOR descriptor;
+        BYTE data[1024];
+    } response;
+    DWORD bytes;
+    bool usb = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof query, &response,
+                               sizeof response, &bytes, NULL) &&
+               bytes >= sizeof(response.descriptor) && response.descriptor.BusType == BusTypeUsb;
+    CloseHandle(h);
+    return usb;
+}
+
 static void mounted(Devices *dev) {
     DWORD mode;
     BOOL changed = SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mode);
@@ -103,14 +124,24 @@ static void mounted(Devices *dev) {
         root[0] += (wchar_t)i;
         char path[] = "A:/", label[1024] = "";
         path[0] += (char)i;
+        UINT type = GetDriveTypeW(root);
+        if (type == DRIVE_REMOTE) {
+            SDL_snprintf(label, sizeof label, "Network %c:", path[0]);
+            add_device(dev, "Network", label, path, path, false);
+            continue;
+        }
+        const char *kind = type == DRIVE_REMOVABLE || (type == DRIVE_FIXED && usb_volume(root[0]))
+                               ? "USB" : "Drive";
         DWORD flags = 0;
-        bool ok = GetVolumeInformationW(root, volume, MAX_PATH, NULL, NULL, &flags, NULL, 0);
+        bool ok = type > DRIVE_NO_ROOT_DIR &&
+                  GetVolumeInformationW(root, volume, MAX_PATH, NULL, NULL, &flags, NULL, 0);
         if (ok && *volume) utf8(volume, label, sizeof(label));
-        if (!*label)
-            SDL_snprintf(label, sizeof(label),
-                         "%s %c:", GetDriveTypeW(root) == DRIVE_REMOVABLE ? "USB" : "Drive", path[0]);
-        add_device(dev, label, ok ? path : "Unavailable", ok ? path : "",
-                   !ok || (flags & FILE_READ_ONLY_VOLUME));
+        if (!*label) SDL_snprintf(label, sizeof label, "%s %c:", kind, path[0]);
+        Device *d = add_device(dev, kind, label, ok ? path : "Unavailable", ok ? path : "",
+                               !ok || (flags & FILE_READ_ONLY_VOLUME));
+        ULARGE_INTEGER available, total;
+        if (d && ok && GetDiskFreeSpaceExW(root, &available, &total, NULL))
+            capacity(d, total.QuadPart, available.QuadPart, 1);
     }
     if (changed) SetThreadErrorMode(mode, NULL);
 }

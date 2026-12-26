@@ -30,8 +30,8 @@ The [architecture proposal](../design/architecture.md) covers implementation cho
 ## Visual design
 
 - Keep the UI compact, elegant and focused on the list. Offer a consistent shared appearance and allow OS-specific adjustments.
-- At rest each pane shows only its full path and densely spaced rows. Indicate focus through the path and selection colors.
-- Omit toolbar buttons for Back, Forward, Parent and Refresh. Omit path icons, split/preview buttons, overflow menus and persistent sidebars.
+- At rest each pane shows one quick navigation button left of its path and densely spaced rows. Indicate focus through the path and selection colors.
+- Omit toolbar buttons for Back, Forward, Parent and Refresh. Omit split/preview buttons, overflow menus and persistent sidebars.
 - Omit the column header row, permanent filter, status bar and item or selection counts. Keep navigation and sorting accessible by keyboard.
 - Keep [25px of padding](reference/list-padding.png) on all four sides of each file list below its path. It stays fixed during scrolling.
 - Use 16px JetBrains Mono Regular and SemiBold throughout the UI, including paths, filters, menus, palette, metadata and previews. Use a 10px character advance without ligatures. Preserve the bundled font license.
@@ -44,6 +44,7 @@ The [architecture proposal](../design/architecture.md) covers implementation cho
 - Allow resizing, docking, swapping, balancing and closing panes. Keep each pane's directory, history, filter, selection and scroll position independent.
 - Drag a divider to resize or double-click to balance. Drag a path to another pane's center to swap or to an edge to dock.
 - Click the full path to edit it. Support select all, copy, cut, paste, selection, Ctrl+Arrow word movement, Enter to navigate and Escape to cancel.
+- Open a compact popup from each pane's button or Alt+P. Show configurable Places and live Devices with icons, usage bars and free space when available. Navigate only the invoking pane.
 - Support parent, back, forward, home and refresh. Keep temporary search locations out of navigation history.
 - Use a searchable command palette for configuration, advanced options, layout, columns, sorting, navigation, drives and devices.
 

@@ -33,6 +33,7 @@ Type a few letters to narrow the active pane. The first match is selected. For e
 | Action | Controls |
 | --- | --- |
 | Find commands and settings | F1, Ctrl+Shift+P or right-click the path |
+| Quick navigation | Click the button left of a pane's path or press Alt+P. Type to filter, then press Enter. Escape closes the popup |
 | Switch panes or browse devices | Tab, Shift+Tab, Alt+D |
 | Edit path | Click the path or press Ctrl+L. Enter navigates and Escape cancels |
 | Navigate | Backspace or Alt+Up, Alt+Left/Right, Alt+Home, F5 |
@@ -52,7 +53,9 @@ Type a few letters to narrow the active pane. The first match is selected. For e
 
 Copy and cut keep an internal snapshot for pasting between panes. Copy Path uses the system text clipboard. File operations reject collisions. Give the copy another name before transferring it to a folder containing the original. Cross-device moves verify file contents before removing each source. Cancellation or a failure during removal can leave some entries at both ends. Check the result before retrying. A failed trash request leaves the original in place.
 
-Alt+D lists mounted drives and available phones. KDE uses the KIO MTP service from `kio-extras`. Windows uses Windows Portable Devices. Unlock the phone and enable file transfer. From an `mtp:/` location, copy selected files to a local pane, edit them locally and upload the edited copies under new names. Virtual phones support file transfers only. Direct editing, recursive folder transfers, replacement and deletion are disabled there. KDE can finish the current file before cancelling. Windows rejects unsupported reparse-point copies.
+Quick navigation opens in the pane you choose. Places appear immediately. Devices refresh in the background while the popup is open. Local drives show used space on the bar and available space below it. Alt+D opens the device picker directly.
+
+KDE uses the KIO MTP service from `kio-extras`. Windows uses Windows Portable Devices. Unlock the phone and enable file transfer. From an `mtp:/` location, copy selected files to a local pane, edit them locally and upload the edited copies under new names. Virtual phones support file transfers only. Direct editing, recursive folder transfers, replacement and deletion are disabled there. KDE can finish the current file before cancelling. Windows rejects unsupported reparse-point copies.
 
 ## Configuration
 
@@ -67,6 +70,12 @@ Ctrl+, creates a copy of [the example](config.example.json) on first use and ope
   "size": true,
   "date": true,
   "kind": false,
+  "places": [
+    { "name": "Home" },
+    { "name": "Downloads" },
+    { "name": "Pictures" },
+    { "name": "Studio", "path": "~/Studio" }
+  ],
   "keys": { "F6": "swap", "Ctrl+T": "split right" },
   "actions": [
     {
@@ -79,6 +88,8 @@ Ctrl+, creates a copy of [the example](config.example.json) on first use and ope
   ]
 }
 ```
+
+The order of `places` sets the order in every pane. Home, Downloads, Pictures and Documents use the system locations by default. Add your own name and path to pin a folder. Relative paths start at your home folder. Use `"places": []` for drives only.
 
 Choose installed executable and icon paths. On Windows use forward slashes or escaped backslashes. Row heights range from 18 to 48. The icon is optional. The target `current` represents empty space and list padding. Use `multiple` and a separate `"{paths}"` argument for a multi-selection of up to 256 items. `{dir}` is the containing directory. Arguments are passed directly to the executable. Only configure applications you trust.
 

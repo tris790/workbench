@@ -41,25 +41,49 @@ typedef struct {
     int count, limit;
 } Devices;
 
-static void add_device(Devices *dev, const char *label, const char *detail, const char *path, bool readonly) {
-    if (dev->count >= dev->limit || strlen(path) >= sizeof(dev->out->path)) return;
+static Device *add_device(Devices *dev, const char *kind, const char *label, const char *detail,
+                          const char *path, bool readonly) {
+    if (dev->count >= dev->limit || strlen(path) >= sizeof(dev->out->path)) return NULL;
     for (int i = 0; *path && i < dev->count; i++) {
-        if (!strcmp(dev->out[i].path, path)) return;
+        if (!strcmp(dev->out[i].path, path)) return NULL;
     }
     Device *d = &dev->out[dev->count++];
     SDL_utf8strlcpy(d->label, label, sizeof(d->label));
     SDL_utf8strlcpy(d->detail, detail, sizeof(d->detail));
     SDL_strlcpy(d->path, path, sizeof(d->path));
+    d->kind = kind;
     d->read_only = readonly;
+    d->free_bytes = d->total_bytes = 0;
+    return d;
 }
 
-static bool local_device(void *ctx, const char *name, bool directory, uint64_t size, int64_t modified) {
+static void capacity(Device *d, uint64_t blocks, uint64_t available, uint64_t unit) {
+    if (!d || !unit || blocks > UINT64_MAX / unit) return;
+    d->total_bytes = blocks * unit;
+    d->free_bytes = available <= blocks ? available * unit : 0;
+}
+
+static bool phone_device(void *ctx, const char *name, bool directory, uint64_t size, int64_t modified) {
     (void)directory;
     (void)size;
     (void)modified;
     char path[1024];
     SDL_snprintf(path, sizeof(path), "mtp:/%s", name);
-    add_device(ctx, name, "Phone · MTP", path, false);
+    Device *phone = add_device(ctx, "Phone", name, "Phone · MTP", path, false);
+    if (!phone) return false;
+    // The MTP path contains a stable device ID. Show the friendly name in the menu.
+    char *tag = strrchr(phone->label, '[');
+    if (tag && tag > phone->label && tag[-1] == ' ' && strlen(tag) == 10 && tag[9] == ']') {
+        tag[-1] = '\0';
+        // Disambiguate identical models without putting IDs on every phone.
+        Devices *dev = ctx;
+        for (Device *other = dev->out; other < phone; other++) {
+            if (strcmp(other->label, phone->label) || strncmp(other->path, "mtp:/", 5)) continue;
+            const char *id = strrchr(other->path, '[');
+            if (id) SDL_snprintf(other->detail, sizeof other->detail, "MTP · %s", id);
+            SDL_snprintf(phone->detail, sizeof phone->detail, "MTP · %s", tag);
+        }
+    }
     return true;
 }
 
@@ -78,8 +102,9 @@ static bool safe_name(const char *s) {
 #endif
 
 int devices(Device *out, int max_count) {
+    if (!out || max_count < 1) return 0;
     Devices dev = {out, 0, max_count};
     mounted(&dev);
-    mtp_list("mtp:/", local_device, &dev, NULL, 0);
+    if (dev.count < dev.limit) mtp_list("mtp:/", phone_device, &dev, NULL, 0);
     return dev.count;
 }

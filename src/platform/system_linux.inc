@@ -3,6 +3,8 @@
 #include <gio/gio.h>
 #include <gio/gunixmounts.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 bool open_default(const char *path, char *error, int capacity) {
@@ -20,13 +22,37 @@ bool native_trash(const char *path) {
     return g_file_trash(file, NULL, &err) || SDL_SetError("%s", err->message);
 }
 
+// Look up the block device, never the mountpoint, until we know the
+// filesystem is local. Even access() can wait on a disconnected network share.
+static void volume_info(Device *d, const char *source, const char *type) {
+    if (!d) return;
+    struct stat st;
+    if (g_str_has_prefix(source, "/dev/") && stat(source, &st) == 0 && S_ISBLK(st.st_mode)) {
+        char node[80];
+        SDL_snprintf(node, sizeof node, "/sys/dev/block/%u:%u", major(st.st_rdev), minor(st.st_rdev));
+        g_autofree char *link = g_file_read_link(node, NULL);
+        // USB mass storage can report itself as a fixed drive.
+        if (link && strstr(link, "/usb")) d->kind = "USB";
+    } else if (strcmp(type, "zfs") && strcmp(type, "overlay") && strcmp(type, "tmpfs")) {
+        if (strchr(source, ':') || g_str_has_prefix(source, "//") ||
+            g_str_has_prefix(type, "nfs") || !strcmp(type, "cifs") || !strcmp(type, "smb3"))
+            d->kind = "Network";
+        return;
+    }
+    struct statvfs fs;
+    if (statvfs(d->path, &fs) == 0)
+        capacity(d, fs.f_blocks, fs.f_bavail, fs.f_frsize ? fs.f_frsize : fs.f_bsize);
+}
+
 static void mounted(Devices *dev) {
-    add_device(dev, "System", "/", "/", access("/", W_OK) != 0);
+    Device *root = add_device(dev, "Drive", "System", "/", "/", false);
 #if GLIB_CHECK_VERSION(2, 84, 0)
     GList *mounts = g_unix_mount_entries_get(NULL);
     for (GList *it = mounts; it; it = it->next) {
         GUnixMountEntry *mount = it->data;
         const char *path = g_unix_mount_entry_get_mount_path(mount);
+        const char *source = g_unix_mount_entry_get_device_path(mount);
+        const char *type = g_unix_mount_entry_get_fs_type(mount);
         bool skip = g_unix_mount_entry_is_system_internal(mount);
         bool ro = g_unix_mount_entry_is_readonly(mount);
 #else
@@ -34,12 +60,18 @@ static void mounted(Devices *dev) {
     for (GList *it = mounts; it; it = it->next) {
         GUnixMountEntry *mount = it->data;
         const char *path = g_unix_mount_get_mount_path(mount);
+        const char *source = g_unix_mount_get_device_path(mount);
+        const char *type = g_unix_mount_get_fs_type(mount);
         bool skip = g_unix_mount_is_system_internal(mount);
         bool ro = g_unix_mount_is_readonly(mount);
 #endif
-        if (skip || g_str_has_prefix(path, "/run/user/")) continue;
-        g_autofree char *label = g_path_get_basename(path);
-        add_device(dev, label, path, path, ro);
+        if (root && !strcmp(path, "/")) {
+            root->read_only = ro;
+            volume_info(root, source, type);
+        } else if (!skip && !g_str_has_prefix(path, "/run/user/")) {
+            g_autofree char *label = g_path_get_basename(path);
+            volume_info(add_device(dev, "Drive", label, path, path, ro), source, type);
+        }
     }
 #if GLIB_CHECK_VERSION(2, 84, 0)
     g_list_free_full(mounts, (GDestroyNotify)g_unix_mount_entry_free);
@@ -52,8 +84,9 @@ static void mounted(Devices *dev) {
     const char *name;
     while ((name = g_dir_read_name(dir))) {
         g_autofree char *path = g_build_filename(fuse, name, NULL);
-        bool phone = g_str_has_prefix(name, "mtp:") || g_str_has_prefix(name, "gphoto2:");
-        add_device(dev, name, phone ? "Phone · GVfs" : "GVfs", path, access(path, W_OK) != 0);
+        bool phone = g_str_has_prefix(name, "mtp:") || g_str_has_prefix(name, "gphoto2:") ||
+                     g_str_has_prefix(name, "afc:");
+        add_device(dev, phone ? "Phone" : "Network", name, phone ? "Phone · GVfs" : "GVfs", path, false);
     }
 }
 

@@ -298,13 +298,85 @@ static void icon(const char *name, const char *file, float x, float y, bool acti
         fill(x + 5, y + 10, 4, 1, c);
     }
 }
+// Paths use a 15px grid relative to the icon's top left.
+static void stroke(float x, float y, SDL_FPoint *path, int count) {
+    for (int i = 0; i < count; i++) {
+        path[i].x += x;
+        path[i].y += y;
+    }
+    SDL_RenderLines(renderer, path, count);
+}
+
+static void outline(float x, float y, float w, float h) {
+    stroke(x, y, (SDL_FPoint[]){{1, 0}, {w - 2, 0}, {w - 1, 1}, {w - 1, h - 2}, {w - 2, h - 1},
+                                {1, h - 1}, {0, h - 2}, {0, 1}, {1, 0}}, 9);
+}
+
+static bool navigation_icon(SLICE(name), float x, float y) {
+    bool active = IS(name, "PlacesActive");
+    color(active ? 0x8bb4fa : 0xabb7d2);
+    if (active || IS(name, "Places")) {
+        if (active)
+            outline(x - 4, y - 4, 24, 23);
+        outline(x + 1, y + 1, 13, 13);
+        SDL_RenderLine(renderer, x + 5, y + 2, x + 5, y + 12);
+    } else if (IS(name, "Home")) {
+        stroke(x, y, (SDL_FPoint[]){{1, 6}, {7, 1}, {13, 6}, {13, 13}, {9, 13}, {9, 8},
+                                    {5, 8}, {5, 13}, {1, 13}, {1, 6}}, 10);
+    } else if (IS(name, "Downloads")) {
+        SDL_RenderLine(renderer, x + 7, y + 1, x + 7, y + 9);
+        stroke(x, y, (SDL_FPoint[]){{3, 5}, {7, 9}, {11, 5}}, 3);
+        stroke(x, y, (SDL_FPoint[]){{1, 9}, {1, 12}, {13, 12}, {13, 9}}, 4);
+    } else if (IS(name, "Pictures")) {
+        outline(x + 1, y + 2, 13, 11);
+        SDL_RenderPoint(renderer, x + 5, y + 5);
+        stroke(x, y, (SDL_FPoint[]){{1, 11}, {5, 7}, {8, 10}, {11, 7}, {13, 9}}, 5);
+    } else if (IS(name, "Documents")) {
+        stroke(x, y, (SDL_FPoint[]){{9, 1}, {3, 1}, {3, 13}, {12, 13}, {12, 4},
+                                    {9, 1}, {9, 4}, {12, 4}}, 8);
+        SDL_RenderLine(renderer, x + 5, y + 7, x + 10, y + 7);
+        SDL_RenderLine(renderer, x + 5, y + 10, x + 9, y + 10);
+    } else if (IS(name, "PlaceFolder")) {
+        stroke(x, y, (SDL_FPoint[]){{1, 6}, {1, 3}, {2, 2}, {5, 2}, {7, 4}, {12, 4}, {13, 5},
+                                    {13, 11}, {12, 12}, {2, 12}, {1, 11}, {1, 6}, {13, 6}}, 13);
+    } else if (IS(name, "Drive")) {
+        stroke(x, y, (SDL_FPoint[]){{1, 8}, {3, 2}, {11, 2}, {13, 8}, {13, 12},
+                                    {1, 12}, {1, 8}, {13, 8}}, 8);
+        SDL_RenderPoint(renderer, x + 3, y + 10);
+        SDL_RenderPoint(renderer, x + 5, y + 10);
+    } else if (IS(name, "USB")) {
+        stroke(x, y, (SDL_FPoint[]){{4, 6}, {4, 1}, {10, 1}, {10, 6}}, 4);
+        SDL_RenderPoint(renderer, x + 6, y + 3);
+        SDL_RenderPoint(renderer, x + 8, y + 3);
+        SDL_RenderRect(renderer, &(SDL_FRect){x + 3, y + 6, 9, 8});
+    } else if (IS(name, "Phone")) {
+        outline(x + 3, y, 9, 15);
+        SDL_RenderLine(renderer, x + 6, y + 12, x + 8, y + 12);
+    } else if (IS(name, "Network")) {
+        SDL_RenderRect(renderer, &(SDL_FRect){x + 5, y + 1, 5, 4});
+        SDL_RenderLine(renderer, x + 7, y + 4, x + 7, y + 7);
+        stroke(x, y, (SDL_FPoint[]){{3, 10}, {3, 7}, {11, 7}, {11, 10}}, 4);
+        SDL_RenderRect(renderer, &(SDL_FRect){x + 1, y + 10, 5, 4});
+        SDL_RenderRect(renderer, &(SDL_FRect){x + 9, y + 10, 5, 4});
+    } else if (IS(name, "Lock")) {
+        stroke(x, y, (SDL_FPoint[]){{4, 6}, {4, 3}, {6, 1}, {8, 1}, {10, 3}, {10, 6}}, 6);
+        outline(x + 2, y + 6, 11, 8);
+        SDL_RenderLine(renderer, x + 7, y + 9, x + 7, y + 10);
+    } else {
+        return false;
+    }
+    return true;
+}
+
 void host_icon(SLICE(name), SLICE(file), const Rect *b) {
+    if (!file_len && navigation_icon(name, name_len, b->x, b->y))
+        return;
     char *n = copy_str(name, name_len), *f = copy_str(file, file_len);
     icon(n, f, b->x, b->y, false);
     SDL_free(n);
     SDL_free(f);
 }
-static void human(char *out, size_t n, uint64_t bytes) {
+void format_bytes(char *out, size_t n, uint64_t bytes) {
     double v = (double)bytes;
     const char *units[] = {"B", "KB", "MB", "GB", "TB", "PB", "EB"};
     int unit = 0;
@@ -367,7 +439,7 @@ void host_row(uint64_t id, int i, const Rect *b, int flags) {
     if (size) {
         buf[0] = 0;
         if (!entry.directory && meta.size != UINT64_MAX)
-            human(buf, sizeof buf, meta.size);
+            format_bytes(buf, sizeof buf, meta.size);
         right(buf, &r, text_y, 7 * ADVANCE, sub);
     }
     if (kind)

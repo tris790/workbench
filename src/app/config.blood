@@ -10,6 +10,11 @@ priv struct Shortcut {
 
 priv const DEFAULT_ROW: i32 = 28
 
+priv struct Place {
+    name: str
+    path: str = ""
+}
+
 priv struct Settings {
     row: i32 = DEFAULT_ROW
     size: bool = true
@@ -18,6 +23,7 @@ priv struct Settings {
     hidden: bool = false
     thumbs: bool = true
     smooth: bool = true
+    places: Vec<Place> = [Place {name:"Home"}, Place {name:"Downloads"}, Place {name:"Pictures"}, Place {name:"Documents"}]
     shortcuts: Vec<Shortcut> = []
     bindings: Map<str,str> = []
 }
@@ -35,6 +41,19 @@ priv fn parse_settings(source: str) -> Settings fails { std.json.Bad } {
         hidden: doc.bool_or("showHidden",false)?,
         thumbs: doc.bool_or("thumbnails",true)?,
         smooth: doc.bool_or("smoothScroll",true)?,
+    }
+    if doc.get_field("places")? is .Some(list) {
+        let rows = list
+        settings.places.clear()
+        while rows.next_elem()? is .Some(obj) {
+            let name = obj.field("name")?.as_str()?
+            let path = obj.str_or("path","")?
+            let standard = name is "Home" | "Downloads" | "Pictures" | "Documents"
+            if name.trim()=="" || (path=="" && !standard) || name.contains("\0") || path.contains("\0") {
+                fail std.json.Bad { at: 0, expected: "place name and path", found: .Other }
+            }
+            settings.places.push(Place { name, path })
+        }
     }
     if doc.get_field("actions")? is .Some(list) {
         let rows = list

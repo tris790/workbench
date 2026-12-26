@@ -35,6 +35,7 @@ priv struct Choice {
     cmd: str
     icon: str = ""
     tool: str = ""
+    usage: i32 = -1
     box: Rect = Rect {}
 }
 
@@ -56,6 +57,7 @@ priv struct App {
     edit: Edit = Edit {}
     composition: str = ""
     choices: Vec<Choice> = []
+    place_count: u64 = 0
     hot: u64 = 0
     top: u64 = 0
     popup: Rect = Rect {}

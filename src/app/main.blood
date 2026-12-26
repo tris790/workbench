@@ -42,7 +42,7 @@ priv fn update(mut a: App, now:u64) -> bool needs { Native } {
             refresh_all(mut a,false)
         }
     }
-    if a.mode=="devices" && now>=a.next_devices { device_scan(mut a) }
+    if (a.mode is "devices" | "places") && !a.device_busy && now>=a.next_devices { device_scan(mut a) }
     if a.notice!="" && now>=a.expiry { a.notice="";a.dirty=true }
     if a.dirty { sync_preview(mut a) }
     pending || a.working || Native.preview("busy",0.0,0,0)>0.0 || get("status")=="playing"
