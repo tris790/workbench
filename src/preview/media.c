@@ -207,6 +207,18 @@ static SDL_Surface *picture(Player *p, int *width, int *height) {
 
 enum { AUDIO_RATE = 48000, FRAME_BYTES = 2 * sizeof(float) };
 
+// A rate conversion keeps the last few samples for the next input frame.
+// Send them to SDL before resetting the converter or ending playback.
+static bool drain_audio(Player *p) {
+    float buffer[1024][2];
+    uint8_t *data = (uint8_t *)buffer;
+    int count;
+    while ((count = swr_convert(p->resampler, &data, SDL_arraysize(buffer), NULL, 0)) > 0) {
+        if (!SDL_PutAudioStreamData(p->output, data, count * FRAME_BYTES)) return false;
+    }
+    return count == 0;
+}
+
 static bool audio_frame(Player *p) {
     AVFrame *frame = p->frame;
     if (!p->output) {
@@ -226,10 +238,15 @@ static bool audio_frame(Player *p) {
     out->sample_rate = AUDIO_RATE;
     out->ch_layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
     out->format = AV_SAMPLE_FMT_FLT;
+    // WAV often supplies only a channel count. Match swresample's default
+    // layout so each packet doesn't look like a change and reset the filter.
+    if (frame->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC)
+        av_channel_layout_default(&frame->ch_layout, frame->ch_layout.nb_channels);
     // A new audio layout can arrive halfway through a variable stream.
     // The frame API checks the channel count before reading audio planes.
     int rc = swr_convert_frame(p->resampler, out, frame);
-    if (rc == AVERROR_INPUT_CHANGED && swr_config_frame(p->resampler, out, frame) >= 0)
+    if (rc == AVERROR_INPUT_CHANGED && drain_audio(p) &&
+        swr_config_frame(p->resampler, out, frame) >= 0)
         rc = swr_convert_frame(p->resampler, out, frame);
     return rc == 0 && SDL_PutAudioStreamData(p->output, out->data[0],
                                             out->nb_samples * FRAME_BYTES);
@@ -325,6 +342,7 @@ PreviewContent preview_media(const PreviewRequest *request, bool image) {
     }
     if (p.video && !receive(&p, p.video, NULL, &result)) goto done;
     if (request->play && p.audio && !receive(&p, p.audio, NULL, &result)) goto done;
+    if (p.audio && p.resampler && !drain_audio(&p)) goto done;
     if (p.output) SDL_FlushAudioStream(p.output);
     if (p.started && pump(&p, true)) {
         result = state(&p);

@@ -350,6 +350,8 @@ static bool act(Listing *l, SLICE(op), char *destination) {
     }
     if (running || text_worker)
         return SDL_SetError("Another operation is running");
+    if (IS(op, "empty-trash"))
+        return running = jobs_start(OP_EMPTY_TRASH, NULL, 0, NULL);
     if (IS(op, "receive"))
         return running = drop_copy(destination);
     if (IS(op, "copy-path"))

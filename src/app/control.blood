@@ -29,6 +29,7 @@ priv struct Snapshot {
     config: str
     rowHeight: i32
     choices: Vec<str> = []
+    choice: u64 = 0
 }
 
 @derive(std.Json)
@@ -45,6 +46,7 @@ priv fn snapshot(a: App) -> str needs { Native } {
         zoom:(Native.preview("scale",0.0,0,0)*100.0).round().to_i32(),
         progress:Native.progress(), working:a.working, message:if a.working {get("progress")} else {a.notice.clone()},
         error:a.last_failure.clone(),config:get("config"),rowHeight:a.settings.row,
+        choice:a.hot,
     }
     if a.preview {
         let b=a.preview_box
@@ -102,7 +104,7 @@ priv fn automate(mut a: App, line: str) needs { Native } {
     } else if cmd=="key" { key_down(mut a,arg) }
     else if cmd=="text" { type_in(mut a,arg) }
     else if cmd=="confirm" {
-        if a.mode=="delete" { accept(mut a) } else { reject(mut a,"No pending deletion") }
+        if confirming(a.mode) { accept(mut a) } else { reject(mut a,"No pending deletion") }
     } else if cmd=="scroll" {
         let lines=std.num.clamp(std.num.parse_i64(arg) ?? 0,-10000000,10000000)
         let offset=std.num.clamp(a.panes[id].pos.target+lines.to_i32()*a.settings.row,0,limit(a.panes[id],a.settings.row))

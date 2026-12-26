@@ -910,7 +910,7 @@ function context(p,f,x,y){
   }
   const shortcuts=el('div','tools');
   const tools=[['Terminal','terminal',folder?path:p.scope]];
-  if(f&&!multiple&&!folder)tools.push(['Editor','editor',path]);
+  if(!multiple)tools.push(['Editor','editor',path]);
   tools.push(f?.type==='archive'&&!multiple?['Decompress','extract',path]:['Compress','compress',path]);
   tools.forEach(([label,symbol,target])=>{
     const b=el('button');
@@ -945,6 +945,7 @@ function commands(){
     ['Back','Alt+←',()=>historyStep(p,false)],
     ['Forward','Alt+→',()=>historyStep(p,true)],
     ['Home folder','',()=>go(p,home)],
+    ['Empty Trash…','',()=>{if(confirm('Permanently delete all items in Trash?'))notice('Trash emptied')}],
     ['Refresh','F5',()=>draw(p)]
   ];
   if(order.length>1){

@@ -18,17 +18,29 @@ priv fn paint_places_button(a: App, p: Pane) needs { Native } {
     if p.box.w>34 { fill(b.x+b.w+1,b.y+6,1,b.h-12,0x40465c) }
 }
 
-priv fn scroll_places(mut a: App, up: bool) {
-    let n=a.choices.len()
-    if n==0 { return }
-    if up {
-        if a.top==0 { return }
-        a.top-=1
-    } else {
-        if a.choices[n-1].box.h>0 || a.top+1>=n { return }
-        a.top+=1
+priv fn places_list(a: App) -> Rect {
+    let header = if a.edit.text!="" || a.composition!="" { PALETTE_HEADER } else { 0 }
+    rect(a.popup.x+6,a.popup.y+header+6,a.popup.w-12,a.popup.h-header-12)
+}
+
+priv fn places_below(a: App) -> bool {
+    let n = a.choices.len()
+    a.top+1<n && places_height(a.top,n,a.place_count)>places_list(a).h
+}
+
+// The visible row under a point after scrolling, before the next paint.
+// Elsewhere, the visible row nearest to the current highlight.
+priv fn place_at(a: App, x: i32, y: i32) -> u64 {
+    let r = places_list(a)
+    let last = a.top
+    for i in a.top..a.choices.len() {
+        let end = places_height(a.top,i+1,a.place_count)
+        if end>r.h { break }
+        last=i
+        let h = if i<a.place_count { PLACE_ROW } else { DRIVE_ROW }
+        if inside(rect(r.x,r.y+end-h,r.w,h),x,y) { return i }
     }
-    a.hot=a.top
+    std.num.clamp(a.hot,a.top,last)
 }
 
 priv fn places_height(first: u64, end: u64, count: u64) -> i32 {

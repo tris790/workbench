@@ -37,6 +37,7 @@ priv fn register(mut a: App) {
     command(mut a,"paste","Paste","Ctrl+V")
     command(mut a,"copy-path","Copy path","Ctrl+Shift+C")
     command(mut a,"trash","Move to trash","Delete")
+    command(mut a,"empty-trash",if a.windows { "Empty Trash · Recycle Bin…" } else { "Empty Trash…" },"")
     command(mut a,"delete","Delete permanently…","Shift+Delete")
     command(mut a,"cancel","Cancel file operation","Ctrl+.")
     command(mut a,"all","Select all","Ctrl+A")
@@ -78,6 +79,8 @@ priv fn device_scan(mut a: App) needs { Native } {
 }
 
 priv fn enabled(flag: bool) -> str { if flag { "Visible" } else { "Hidden" } }
+
+priv fn confirming(mode: str) -> bool { mode is "delete" | "empty-trash" }
 
 priv fn searchable(mode: str) -> bool { mode is "palette" | "devices" | "places" }
 
@@ -209,16 +212,20 @@ priv fn choices(mut a: App) needs { Native } {
 
 // A rescan can add, remove or reorder drives while a menu is open.
 priv fn refresh_choices(mut a: App) needs { Native } {
-    let previous=if a.hot<a.choices.len() { a.choices[a.hot].cmd.clone() } else { "" }
+    let hot=a.hot
     let top=a.top
+    let cmd=if hot<a.choices.len() { a.choices[hot].cmd.clone() } else { "" }
+    let label=if hot<a.choices.len() { a.choices[hot].label.clone() } else { "" }
     choices(mut a)
-    for i in 0..a.choices.len() {
-        if a.choices[i].cmd==previous {
-            a.hot=i
-            a.top=std.num.min(top,i)
-            break
-        }
+    let n=a.choices.len()
+    // Stay near the same row if its item was removed.
+    a.hot=if n==0 { 0 } else { std.num.min(hot,n-1) }
+    for i in 0..n {
+        // Several locked devices can share a command.
+        if a.choices[i].cmd==cmd && a.choices[i].label==label { a.hot=i;break }
     }
+    a.top=std.num.min(top,a.hot)
+    reveal_choice(mut a)
     a.dirty=true
 }
 
@@ -231,6 +238,7 @@ priv fn overlay(mut a: App, mode: str, initial: str) needs { Native } {
     a.composition = ""
     a.choices.clear()
     a.hot = 0
+    a.wheel_rest = 0.0
     if searchable(mode) { device_scan(mut a) }
     if searchable(mode) || mode=="context" { choices(mut a) }
 }
@@ -285,7 +293,7 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
     let id = a.focus
     let folder = a.panes[id].path.clone()
     let n = Native.picks(id)
-    if folder.starts_with("mtp:/") && !(op is "copy" | "paste" | "copy-path") {
+    if folder.starts_with("mtp:/") && !(op is "empty-trash" | "copy" | "paste" | "copy-path") {
         reject(mut a,"Phone storage supports file transfers only")
         return
     }
@@ -308,7 +316,7 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
         }
         target = join(folder,name)
     }
-    if n==1 && !(op is "paste" | "mkdir" | "new-file") && Native.single(id)!=a.panes[id].pos.index {
+    if n==1 && !(op is "empty-trash" | "paste" | "mkdir" | "new-file") && Native.single(id)!=a.panes[id].pos.index {
         reject(mut a,"Selection changed · select the item again")
         return
     }
@@ -516,6 +524,7 @@ priv fn action(mut a: App, line: str) needs { Native } {
         }
         reject(mut a,"Quick action unavailable here")
     }
+    else if cmd=="empty-trash" { overlay(mut a,cmd,"") }
     else if cmd is "compress" | "decompress" | "copy" | "cut" | "copy-path" | "paste" | "mkdir" | "new-file" | "rename" | "trash" | "delete" {
         do_file(mut a,cmd,arg)
     } else if cmd == "cancel" { let _ = Native.send("cancel","") }
@@ -609,7 +618,8 @@ test "quick actions can be removed, reordered and scoped without changing custom
     assert quick_choice(shell,1,"").cmd=="quick 1"
     assert quick_matches(shell,"folder","Ubuntu",false) && !quick_matches(shell,"folder","",false)
     assert quick_matches(cfg.quick[2],"file","",false) && !quick_matches(cfg.quick[2],"file","Ubuntu",false)
-    assert !quick_matches(cfg.quick[2],"folder","",false)
+    assert quick_matches(cfg.quick[2],"folder","",false) && quick_matches(cfg.quick[2],"current","",false)
+    assert !quick_matches(cfg.quick[2],"multiple","",false)
     let dir="//wsl.localhost/Ubuntu/home/sam"
     let path=join(dir,"My; site")
     assert shortcut_arg("{linuxPath}",shell,dir,path,"Ubuntu",true)==r"/home/sam/My\; site"

@@ -13,7 +13,7 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | Command | Effect |
 | --- | --- |
 | `commands` | List command IDs for palette entries and key bindings |
-| `state` | Return panes in visual order, bounds, focused pane number, active modes, filter, cursor, selected count, errors, preview, `previewBounds` (empty when hidden) and menu choices |
+| `state` | Return panes in visual order, bounds, focused pane number, active modes, filter, cursor, selected count, errors, preview, `previewBounds` (empty when hidden), menu choices and the zero-based highlighted `choice` |
 | `list [start [limit]]` | Read the focused pane in display order. Starts at zero and defaults to 100 entries. Up to 4,096 per page |
 | `metrics` | Report SDL drivers, initial paint and first rows in ms, input-frame count and p95 to renderer submission for the last 2,048 measured frames |
 | `wait` or `wait idle` | Wait for active scans, visible metadata, scrolling, jobs, device discovery and the selected preview. Times out after 60 seconds. Background icon decoding may continue |
@@ -42,6 +42,10 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 
 A failed command such as a missing selection blocks further mutations until `recover`. Inspect `state.error` and the individual pane errors after every operation. A script that exits with an uncleared command failure returns status 1. Launches and directory I/O can report errors asynchronously. The protocol addresses the process you launched. It does not take over a different running instance.
 
+## Audio preview checks
+
+Run `python3 scripts/test-audio.py` after building. It captures a 24 kHz mono WAV through SDL's disk driver and checks for missing samples and clicks at packet boundaries. The test runs silently.
+
 ## Unicode checks
 
 On Linux, run `python3 scripts/test-unicode.py` after building. It needs Pillow and a filesystem that can store both composed and decomposed spellings of the same name. The test uses temporary files and SDL's dummy driver to check search, editing, clipboard text, preview rendering and ZIP contents. Scripts and JSON settings may start with a UTF-8 byte order mark.
@@ -51,6 +55,10 @@ On Linux, run `python3 scripts/test-unicode.py` after building. It needs Pillow 
 Run `bash scripts/test-drag.sh` after building. It checks multi-selection, cancellation, list padding and clipboard preservation using temporary directories.
 
 For the native Wayland regression, use a disposable video and two different folders. Copy some text to the system clipboard, then drag the video out of Workbench onto a local browser file input. Change the clipboard text and repeat. Check that the browser sees the full file size, Workbench stays open and the latest clipboard text still pastes. Drag out once more, return to the other pane before releasing, and compare the copy with the original. The desktop supplies a real pointer button serial for these gestures, so scripted motion alone cannot exercise them.
+
+## Scroll checks
+
+Run `bash scripts/test-scroll.sh` after building with jq installed. It mixes wheel and pointer events to check that menu highlights and file lists never jump back.
 
 ## Long file operations
 

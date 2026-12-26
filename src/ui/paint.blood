@@ -203,11 +203,12 @@ priv fn paint_overlay(mut a: App) needs { Native } {
             text(if a.device_busy { "Looking for devices…" } else { "No results" },x+12,yy+row/2,w-24,0x959eb8)
         }
     } else if !menu {
-        let msg = if a.mode=="delete" { "Permanently delete ${Native.picks(a.focus)} selected?" }
+        let msg = if a.mode=="empty-trash" { "Permanently delete all items in Trash?" }
+            else if a.mode=="delete" { "Permanently delete ${Native.picks(a.focus)} selected?" }
             else if a.mode=="new-file" { "New file" }
             else if a.mode=="mkdir" { "New directory" } else { "Rename" }
-        text(msg,x+12,y+21,w-24,if a.mode=="delete" { 0xffa6a4 } else { 0x92b9ff })
-        if a.mode=="delete" { text("Enter to delete · Esc to cancel",x+12,y+51,w-24,0xd9ddef) }
+        text(msg,x+12,y+21,w-24,if confirming(a.mode) { 0xffa6a4 } else { 0x92b9ff })
+        if confirming(a.mode) { text("Enter to delete · Esc to cancel",x+12,y+51,w-24,0xd9ddef) }
         else { paint_edit(a.edit,overlay_field(a.popup,a.mode),a.composition,"Name") }
         return
     }

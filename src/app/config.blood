@@ -95,8 +95,7 @@ priv fn parse_settings(source: str) -> Settings fails { std.json.Bad } {
                 fail std.json.Bad { at: 0, expected: "valid menu action", found: .Other }
             }
             let targets: Vec<str> = if obj.get_field("targets")? is .Some(t) { t.decode()? }
-                else if command=="edit-file" { ["file"] }
-                else if quick { ["file","folder","current","multiple"] }
+                else if quick && command!="edit-file" { ["file","folder","current","multiple"] }
                 else { ["file","folder","current"] }
             let args: Vec<str> = if obj.get_field("arguments")? is .Some(a) { a.decode()? } else { ["{path}"] }
             for arg in args {
@@ -119,7 +118,7 @@ priv fn apply_settings(mut a: App, config: Settings) needs { Native } {
     let panes = config.layout!=a.settings.layout
     let preview = config.preview!=a.settings.preview
     let width = config.preview_width!=a.settings.preview_width
-    if a.mode is "context" | "palette" | "delete" | "rename" { dismiss(mut a) }
+    if a.mode is "context" | "palette" | "delete" | "empty-trash" | "rename" { dismiss(mut a) }
     if preview {
         a.preview=config.preview
         a.preview_focus=false

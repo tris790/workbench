@@ -63,6 +63,7 @@ priv struct App {
     place_count: u64 = 0
     hot: u64 = 0
     top: u64 = 0
+    wheel_rest: f64 = 0.0
     popup: Rect = Rect {}
     origin_x: i32 = 0
     origin_y: i32 = 0
@@ -234,9 +235,12 @@ priv fn update_pane(mut p: Pane, row: i32) -> bool needs { Native } {
             let i = Native.index(p.id,p.pos.name)
             if i >= 0 {
                 if i != p.pos.index {
+                    // Follow a moved selection only if the user had not scrolled away from it.
+                    let y = p.pos.index*row
+                    let seen = y+row>p.pos.target && y<p.pos.target+list_box(p).h
                     p.pos.index = i
                     p.pos.anchor = i
-                    if p.pending { reveal(mut p,row) }
+                    if p.pending && seen { reveal(mut p,row) }
                 }
             } else if ready {
                 let i=std.num.min(p.pos.index,Native.count(p.id)-1)

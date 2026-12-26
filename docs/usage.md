@@ -21,10 +21,12 @@ Type a few letters to narrow the active pane. The first match is selected. For e
 | Inspect an image | Wheel over the preview from 1% to 2000%, drag to pan, double-click to fit. Ctrl+1 gives actual size |
 | Play media | Click the preview or press Ctrl+Space. Left/Right seek when the preview has focus |
 | File actions | Right-click or Shift+F10, F2 rename, Ctrl+Shift+N new folder, Ctrl+C/X/V copy, cut and paste, Ctrl+Shift+C copy path |
-| Context menu icons | By default, open a terminal, edit one file or compress to ZIP. [WSL shortcuts](windows.md#optional-wsl-integration) use Windows Terminal and host VS Code. A single archive shows Decompress instead and extracts into a new `.extracted` folder beside it |
+| Context menu icons | Open a terminal, open a file or folder in the editor, or compress to ZIP. [WSL shortcuts](windows.md#optional-wsl-integration) use Windows Terminal and host VS Code. A single archive shows Decompress instead and extracts into a new `.extracted` folder beside it |
 | Remove | Delete uses trash when available. On Linux, it immediately deletes permanently if trash is unsupported. Shift+Delete requires confirmation for permanent removal |
 | Stop a job | Ctrl+. |
 | Edit configuration | Ctrl+, |
+
+Right-click a folder and choose **Editor** to open it in your configured editor. Right-click empty space or list padding to open the pane’s current directory. The editor must support opening folders. If your older local `edit-file` action has `"targets": ["file"]`, remove that field to use the new defaults.
 
 The Terminal and Editor buttons use installed application icons when available. On Linux, Workbench checks a supported `TERMINAL` executable name and KDE’s terminal preference before looking for a terminal launcher. Generic icons cover missing artwork.
 

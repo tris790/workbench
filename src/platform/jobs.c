@@ -191,6 +191,7 @@ static bool report_bytes(uint64_t bytes) {
 }
 
 #include "archives.inc"
+#include "empty_trash.inc"
 
 static bool run_item(Job *job, Directory *folder, const char *path) {
     Node from = {NULL, path}, to = {NULL, job->destination};
@@ -205,6 +206,7 @@ static bool run_item(Job *job, Directory *folder, const char *path) {
         return true;
     }
     switch (job->op) {
+    case OP_EMPTY_TRASH:
     case OP_DECOMPRESS:
     case OP_COMPRESS:
         break;
@@ -241,7 +243,7 @@ static void free_job(Job *job) {
 }
 
 static const char *const verbs[] = {"Copying", "Moving", "Trashing", "Deleting", "Renaming",
-                                    "Creating", "Creating", "Compressing", "Decompressing"};
+                                    "Creating", "Creating", "Compressing", "Decompressing", "Emptying Trash"};
 
 static int SDLCALL process(void *payload) {
     Job *job = payload;
@@ -249,8 +251,9 @@ static int SDLCALL process(void *payload) {
     bool paste_job = job->op == OP_COPY || job->op == OP_MOVE;
     int failures = 0;
     bool local_target = paste_job && !remote(job->destination);
-    if (job->op == OP_COMPRESS || job->op == OP_DECOMPRESS) {
-        if (!archive_job(job) && !state.cancelled) {
+    if (job->op == OP_EMPTY_TRASH || job->op == OP_COMPRESS || job->op == OP_DECOMPRESS) {
+        bool ok = job->op == OP_EMPTY_TRASH ? empty_trash() : archive_job(job);
+        if (!ok && !state.cancelled) {
             SDL_strlcpy(state.error, SDL_GetError(), sizeof state.error);
             failures++;
         }
@@ -294,14 +297,15 @@ static int SDLCALL process(void *payload) {
 static bool start(Operation op, const char **sources, int count, const char *destination, void *ctx,
                   const char *(*next)(void *), void (*release)(void *)) {
     if (jobs_progress().busy) return SDL_SetError("Another operation is running");
-    if (op < OP_COPY || op > OP_DECOMPRESS) return SDL_SetError("Invalid operation");
-    if (op != OP_DELETE && op != OP_TRASH && (!destination || !*destination))
+    if (op < OP_COPY || op > OP_EMPTY_TRASH) return SDL_SetError("Invalid operation");
+    if (op != OP_EMPTY_TRASH && op != OP_DELETE && op != OP_TRASH && (!destination || !*destination))
         return SDL_SetError("Missing destination");
     if (op == OP_MKDIR || op == OP_NEW_FILE) {
         sources = &destination;
         count = 1;
     }
-    if ((!sources && !next) || count < 1 || ((op == OP_RENAME || op == OP_DECOMPRESS) && count != 1))
+    if (op == OP_EMPTY_TRASH ? (sources || next || count) :
+        ((!sources && !next) || count < 1 || ((op == OP_RENAME || op == OP_DECOMPRESS) && count != 1)))
         return SDL_SetError("Invalid selection");
 
     // One packed immutable snapshot even for very large selections.

@@ -196,6 +196,9 @@ int host_poll(Input *out, int delay) {
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         return 13;
     case SDL_EVENT_KEY_DOWN: {
+        // Opening a confirmation and accepting it require separate presses.
+        if (e.key.repeat && (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER))
+            return 0;
         out->mods = modifiers(e.key.mod);
         char key[96];
         const char *name = key_name(e.key.key);
