@@ -7,6 +7,9 @@
 #include "system.h"
 #include "native.h"
 #include <SDL3/SDL.h>
+#ifdef __linux__
+#include <glib.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +36,13 @@ bool launch(const char *executable, const char **args, int count, char *error, i
     if (p) SDL_DestroyProcess(p);
     SDL_DestroyProperties(props);
     free(argv);
+#ifdef __linux__
+    // SDL's background launcher can report a PID pipe error for a missing executable.
+    if (!ok) {
+        g_autofree char *program = g_find_program_in_path(executable);
+        if (!program) SDL_SetError("Program not found or not executable: %s", executable);
+    }
+#endif
     return result(ok, error, capacity);
 }
 

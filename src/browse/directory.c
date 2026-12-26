@@ -170,11 +170,13 @@ Reader *reader_open(const char *path, Directory *d) {
         return r;
     }
     r->exists = GetFileAttributesExW(r->path, GetFileExInfoStandard, &r->initial);
-    if (!r->exists) {
+    // A UNC share root can reject attribute queries even when share\* is
+    // readable. Let enumeration report the actual error for network paths.
+    if (!r->exists && strncmp(path, "//", 2) != 0) {
         windows_error(d, GetLastError());
         return r;
     }
-    if (!(r->initial.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+    if (r->exists && !(r->initial.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
         windows_error(d, ERROR_DIRECTORY);
         return r;
     }

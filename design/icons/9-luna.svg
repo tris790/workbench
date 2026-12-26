@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Luna</title>
+  <defs>
+    <linearGradient id="fur" x1=".4" y1=".1" x2=".5" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".55" stop-color="#fff8fa"/>
+      <stop offset="1" stop-color="#e3d4fa"/>
+    </linearGradient>
+    <linearGradient id="folder" x1=".25" y1="0" x2=".66" y2="1">
+      <stop stop-color="#e4adff"/>
+      <stop offset=".56" stop-color="#ac72ff"/>
+      <stop offset="1" stop-color="#7250dc"/>
+    </linearGradient>
+    <linearGradient id="moon" x2=".48" y2="1">
+      <stop stop-color="#fff9b0"/>
+      <stop offset="1" stop-color="#ffcc59"/>
+    </linearGradient>
+  </defs>
+  <path fill="#5440b4" d="M8 91V55Q8 43 20 43H70Q76 43 80 38T90 33H108Q120 33 120 45V91Z"/>
+  <path fill="#5730b2" d="M5 81Q4 71 14 71H69C79 71 79 61 89 61H114Q124 61 123 71L119 104Q117 118 103 118H25Q11 118 9 104Z"/>
+  <path fill="url(#folder)" d="M5 79Q4 69 14 69H69C79 69 79 59 89 59H114Q124 59 123 69L119 101Q117 115 103 115H25Q11 115 9 101Z"/>
+  <path fill="#f2d8ff" d="M5 79Q4 69 14 69H69C79 69 79 59 89 59H114Q124 59 123 69Q122 61 114 61H89C79 61 79 71 69 71H14Q6 71 5 79Z"/>
+  <g fill="#53318f" opacity=".36">
+    <ellipse cx="56" cy="64" rx="36" ry="16"/>
+    <rect x="17" y="67" width="25" height="22" rx="11"/>
+    <rect x="84" y="57" width="26" height="24" rx="12"/>
+  </g>
+  <g transform="rotate(-8 59 49)">
+    <path fill="url(#fur)" stroke="#c7b8e6" stroke-width="1.7" d="M18 44L22 17Q23 9 30 13L47 25Q60 22 73 25L91 13Q98 9 99 17L102 44C109 64 90 74 60 75S12 65 18 44Z"/>
+    <path fill="#ffadbe" d="M27 36L29 21L40 30ZM93 36L91 21L80 30Z"/>
+    <path fill="none" stroke="#463663" stroke-width="4.5" stroke-linecap="round" d="M33 47Q40 56 48 47M72 47Q80 56 87 47"/>
+    <path fill="#de7090" d="M55 55Q53 52 57 52H63Q67 52 65 55L62 58Q60 60 58 58Z"/>
+    <path fill="none" stroke="#71537e" stroke-width="2.5" stroke-linecap="round" d="M54 60Q57 64 60 59Q63 64 66 60"/>
+    <g fill="#ffbecd">
+      <ellipse cx="32" cy="57" rx="6" ry="3"/>
+      <ellipse cx="88" cy="57" rx="6" ry="3"/>
+    </g>
+  </g>
+  <g fill="url(#fur)" stroke="#c7b8e6" stroke-width="1.5">
+    <rect x="17" y="63" width="25" height="22" rx="11"/>
+    <rect x="84" y="53" width="26" height="24" rx="12"/>
+  </g>
+  <path fill="url(#moon)" d="M63 82A13 13 0 1 0 78 100A13.5 13.5 0 0 1 63 82Z"/>
+  <path fill="#fff3a6" d="M73 80Q74 87 80 87Q74 88 73 94Q72 88 66 87Q72 87 73 80Z"/>
+</svg>

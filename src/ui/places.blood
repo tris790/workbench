@@ -13,11 +13,7 @@ priv fn paint_places_button(a: App, p: Pane) needs { Native } {
     if b.w<24 { return }
     let opened = a.mode=="places" && p.id==a.focus
     let hover = a.mode=="" && inside(b,a.mouse.x,a.mouse.y)
-    if opened || hover {
-        let bg:u32 = if opened { 0x344668 } else { 0x353d57 }
-        fill(b.x+2,b.y+3,b.w-4,b.h-7,bg)
-        fill(b.x+3,b.y+2,b.w-6,b.h-5,bg)
-    }
+    if opened || hover { bar_highlight(b,opened) }
     Native.icon(if opened || hover { "PlacesActive" } else { "Places" },"",rect(b.x+6,b.y+6,15,15))
     if p.box.w>34 { fill(b.x+b.w+1,b.y+6,1,b.h-12,0x40465c) }
 }
@@ -53,12 +49,14 @@ priv fn places_heading(title: str, panel: Rect, y: i32) needs { Native } {
 
 priv fn paint_place(item: Choice, drive: bool, hot: bool, current: bool) needs { Native } {
     let b = item.box
-    let x = b.x+35
-    let width = b.w-46
+    let x = b.x+if drive { 78 } else { 35 }
+    let width = b.x+b.w-x-11
     let center = b.y+b.h/2
     if hot { Native.fill(b,0x354566) }
     if current { fill(b.x,b.y+6,2,b.h-12,0x8bb4fa) }
-    Native.icon(item.icon,"",rect(b.x+10,center-7,15,15))
+    let icon_x = b.x+if drive { 30 } else { 10 }
+    let icon_y = center-if item.capacity!="" { 21 } else { 7 }
+    Native.icon(item.icon,"",rect(icon_x,icon_y,15,15))
     let fg:u32 = if hot { 0xf0f5ff } else if current { 0xa5caff } else { 0xd5dbef }
     if !drive {
         text(item.label,x,center,width,fg)
@@ -67,11 +65,14 @@ priv fn paint_place(item: Choice, drive: bool, hot: bool, current: bool) needs {
     let locked = item.cmd=="locked"
     text(item.label,x,center-14,if locked { width-24 } else { width },fg)
     if locked { Native.icon("Lock","",rect(x+width-15,center-7,15,15)) }
+    let muted:u32 = if hot {0xc1d3f7} else {0xa2adc9}
     if item.usage>=0 {
+        let size = Native.measure(item.capacity,0)
+        text(item.capacity,b.x+38-size/2,center+13,size,muted)
         fill(x,center-1,width,3,if hot {0x556685} else {0x434961})
         fill(x,center-1,(width*item.usage+500)/1000,3,if item.usage>=900 {0xf4a787} else {0x8bb4fa})
     }
-    text(item.hint,x,center+13,if locked { width-24 } else { width },if hot {0xc1d3f7} else {0xa2adc9})
+    text(item.hint,x,center+13,if locked { width-24 } else { width },muted)
 }
 
 priv fn paint_places(mut a: App) needs { Native } {
@@ -82,7 +83,7 @@ priv fn paint_places(mut a: App) needs { Native } {
     let header = if search { PALETTE_HEADER } else { 0 }
     let status = n==0 || (!search && n==pins)
     let body = places_height(0,n,pins)+if status { PLACE_HEADING+PLACE_ROW } else { 0 }
-    let width = std.num.min(272,Native.width()-12)
+    let width = std.num.min(315,Native.width()-12)
     let x = std.num.clamp(anchor.x,4,Native.width()-width-4)
     let below = Native.height()-anchor.y-anchor.h-8
     let above = anchor.y-8

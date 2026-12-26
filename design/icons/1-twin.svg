@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Twin</title>
+  <defs>
+    <linearGradient id="back" x2="0" y2="1">
+      <stop stop-color="#245de6"/>
+      <stop offset="1" stop-color="#172598"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#bbccff"/>
+    </linearGradient>
+    <linearGradient id="left" x1=".25" y1="0" x2=".65" y2="1">
+      <stop stop-color="#72efff"/>
+      <stop offset=".48" stop-color="#31bdff"/>
+      <stop offset="1" stop-color="#1281ff"/>
+    </linearGradient>
+    <linearGradient id="right" x1=".72" y1="0" x2=".35" y2="1">
+      <stop stop-color="#c5b6ff"/>
+      <stop offset=".5" stop-color="#9478ff"/>
+      <stop offset="1" stop-color="#623aef"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#back)" d="M7 95V28Q7 16 19 16H37C46 16 46 28 55 28H73C82 28 82 16 91 16H109Q121 16 121 28V95Q121 110 106 110H22Q7 110 7 95Z"/>
+  <rect x="15" y="35" width="98" height="27" rx="6" fill="url(#paper)"/>
+  <path fill="#1258cc" d="M5 73H60V109Q60 113 56 113H22Q8 113 7 99Z"/>
+  <path fill="#4122ba" d="M123 73H68V109Q68 113 72 113H106Q120 113 121 99Z"/>
+  <path fill="url(#left)" d="M3 51Q2.5 42 12 43L53 49Q60 50 60 57V106Q60 110 56 110H22Q8 110 7 96Z"/>
+  <path fill="url(#right)" d="M125 51Q125.5 42 116 43L75 49Q68 50 68 57V106Q68 110 72 110H106Q120 110 121 96Z"/>
+  <path fill="#fff" opacity=".55" d="M3 52Q2 41 12 43L53 49Q60 50 60 57Q59 52 53 51L12 45Q4 44 3 52ZM125 52Q126 41 116 43L75 49Q68 50 68 57Q69 52 75 51L116 45Q124 44 125 52Z"/>
+</svg>

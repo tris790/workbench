@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Widget</title>
+  <defs>
+    <linearGradient id="fur" x1=".35" y1="0" x2=".6" y2="1">
+      <stop stop-color="#42425d"/>
+      <stop offset=".66" stop-color="#1d1d33"/>
+      <stop offset="1" stop-color="#0d0d1f"/>
+    </linearGradient>
+    <linearGradient id="case" x1=".28" y1="0" x2=".7" y2="1">
+      <stop stop-color="#434b80"/>
+      <stop offset=".56" stop-color="#2c315d"/>
+      <stop offset="1" stop-color="#1e2040"/>
+    </linearGradient>
+    <linearGradient id="eyes" x2="0" y2="1">
+      <stop stop-color="#fff3a8"/>
+      <stop offset="1" stop-color="#ffaf3b"/>
+    </linearGradient>
+    <linearGradient id="paw" x2="0" y2="1">
+      <stop stop-color="#33344e"/>
+      <stop offset="1" stop-color="#121227"/>
+    </linearGradient>
+    <linearGradient id="start" x2=".25" y2="1">
+      <stop stop-color="#82fff3"/>
+      <stop offset="1" stop-color="#04a1c4"/>
+    </linearGradient>
+    <linearGradient id="blue" x1=".8" y1="0" x2=".24" y2="1">
+      <stop stop-color="#b1f9ff"/>
+      <stop offset="1" stop-color="#439fff"/>
+    </linearGradient>
+    <linearGradient id="end" x1=".65" y1="0" x2=".24" y2="1">
+      <stop stop-color="#ebcaff"/>
+      <stop offset="1" stop-color="#8c72ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="#7762f6" d="M6 85V44Q6 33 17 33H36C44 33 45 41 53 41H111Q122 41 122 52V85Z"/>
+  <path fill="url(#fur)" stroke="#616384" stroke-width="1.5" d="M20 67Q15 52 22 33L23 13Q23 4 31 8L49 19Q64 15 79 19L97 8Q105 4 105 13L106 33Q113 52 108 67Z"/>
+  <path fill="#ff9f9d" d="M30 30L30 16L42 23ZM98 30L98 16L86 23Z"/>
+  <g fill="url(#eyes)">
+    <ellipse cx="44" cy="40" rx="11" ry="11"/>
+    <ellipse cx="84" cy="40" rx="11" ry="11"/>
+  </g>
+  <g fill="#121023">
+    <ellipse cx="46" cy="39" rx="5" ry="8"/>
+    <ellipse cx="82" cy="39" rx="5" ry="8"/>
+  </g>
+  <path fill="#ffaeab" d="M60 47Q58 44 62 44H66Q70 44 68 47L66 49Q64 51 62 49Z"/>
+  <rect x="5" y="55" width="118" height="65" rx="16" fill="#10102a"/>
+  <rect x="5" y="55" width="118" height="62" rx="16" fill="url(#case)" stroke="#6573b3" stroke-width="2"/>
+  <g fill="#0d0e21" opacity=".54">
+    <rect x="13" y="53" width="19" height="23" rx="10"/>
+    <rect x="96" y="53" width="19" height="23" rx="10"/>
+  </g>
+  <g fill="url(#paw)">
+    <rect x="13" y="49" width="19" height="24" rx="10"/>
+    <rect x="96" y="49" width="19" height="24" rx="10"/>
+  </g>
+  <g transform="translate(26.88 47.7) scale(.58)">
+    <path fill="url(#start)" d="M17 35H32Q37 35 38.5 40L51 90L41 94H40Q35 94 33.5 89Z"/>
+    <path fill="#5f68e6" d="M60 42H70Q75 42 76.5 47L88 90L79 94H78Q73 94 71.5 89Z"/>
+    <path fill="url(#blue)" d="M34 90Q35 94 40 94H51Q56 94 57.5 89L73.8 43.1Q72 42 69 42H59Q54 42 52 47L38.5 85Q37 90 34 90Z"/>
+    <path fill="url(#end)" d="M72 90Q73 94 78 94H88Q93 94 94.5 89L111 35H96Q91 35 89.5 40L76 84Q74.5 89 72 90Z"/>
+  </g>
+</svg>

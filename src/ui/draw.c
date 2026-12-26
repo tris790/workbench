@@ -202,11 +202,31 @@ void draw_text(const char *s, float x, float y, float w, int style, uint32_t rgb
     label(s, strlen(s), x, y, w, style, rgb, NULL, 0, NULL);
 }
 
+// Hand-pixelled lettering stays legible inside the 16 px menu icon.
+static void archive_button(float x, float y, bool extract) {
+    static const char *zip[] = {"### ### ###", "  #  #  # #", " #   #  ###", "#    #  #  ", "### ### #  "};
+    static const char *un[] = {"# # #  #", "# # ## #", "# # # ##", "# # #  #", "### #  #"};
+    int top = extract ? 2 : 5;
+    fill(x, y + 1, 8, 5, 0xd89342);
+    fill(x, y + 3, 16, 12, 0xd89342);
+    fill(x, y + top, 16, 15 - top, 0xffce6c);
+    for (int row = 0; row < 5; row++) {
+        for (int col = 0; zip[row][col]; col++)
+            if (zip[row][col] == '#') fill(x + 3 + col, y + (extract ? 9 : 7) + row, 1, 1, 0x242537);
+        if (extract)
+            for (int col = 0; un[row][col]; col++)
+                if (un[row][col] == '#') fill(x + 4 + col, y + 3 + row, 1, 1, 0x242537);
+    }
+}
+
 static void icon(const char *name, const char *file, float x, float y, bool active) {
-    if (file && *file) {
-        SDL_Texture *tex = preview_thumbnail(file);
+    bool terminal = !strcmp(name, "Terminal");
+    bool app = terminal || !strcmp(name, "Editor");
+    if (app || (file && *file)) {
+        SDL_Texture *tex = app ? preview_app_icon(terminal, file) : preview_thumbnail(file);
         if (tex) {
-            SDL_RenderTexture(renderer, tex, NULL, &(SDL_FRect){x, y, 15, 15});
+            float size = app ? 16 : 15;
+            SDL_RenderTexture(renderer, tex, NULL, &(SDL_FRect){x, y, size, size});
             return;
         }
     }
@@ -228,22 +248,23 @@ static void icon(const char *name, const char *file, float x, float y, bool acti
     if (active)
         c = 0x21304a;
     color(c);
-    if (!strcmp(name, "Split")) {
-        SDL_RenderRect(renderer, &(SDL_FRect){x + 1, y + 2, 13, 11});
-        fill(x + 8, y + 2, 1, 11, c);
-    } else if (!strcmp(name, "Eye")) {
+    if (!strcmp(name, "Terminal")) {
+        SDL_RenderRect(renderer, &(SDL_FRect){x, y + 1, 16, 13});
+        SDL_RenderLines(renderer, (SDL_FPoint[]){{x + 3, y + 4}, {x + 6, y + 7}, {x + 3, y + 10}}, 3);
+        fill(x + 8, y + 10, 5, 1, c);
+    } else if (!strcmp(name, "Editor")) {
         SDL_RenderLines(renderer,
-                        (SDL_FPoint[]){{x, y + 7},
-                                       {x + 3, y + 4},
-                                       {x + 7, y + 3},
-                                       {x + 11, y + 4},
-                                       {x + 14, y + 7},
-                                       {x + 11, y + 10},
-                                       {x + 7, y + 11},
-                                       {x + 3, y + 10},
-                                       {x, y + 7}},
-                        9);
-        fill(x + 6, y + 6, 3, 3, c);
+                        (SDL_FPoint[]){{x + 1, y + 14},
+                                       {x + 2, y + 10},
+                                       {x + 11, y + 1},
+                                       {x + 14, y + 4},
+                                       {x + 5, y + 13},
+                                       {x + 1, y + 14}},
+                        6);
+        SDL_RenderLine(renderer, x + 9, y + 3, x + 12, y + 6);
+        fill(x + 8, y + 14, 7, 1, c);
+    } else if (!strcmp(name, "Compress") || !strcmp(name, "Extract")) {
+        archive_button(x, y, !strcmp(name, "Extract"));
     } else if (!strcmp(name, "Code")) {
         SDL_RenderLines(renderer, (SDL_FPoint[]){{x + 4, y + 4}, {x + 1, y + 7}, {x + 4, y + 10}}, 3);
         SDL_RenderLines(renderer, (SDL_FPoint[]){{x + 10, y + 4}, {x + 13, y + 7}, {x + 10, y + 10}}, 3);

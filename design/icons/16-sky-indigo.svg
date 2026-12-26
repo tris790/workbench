@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Sky — Indigo</title>
+  <defs>
+    <linearGradient id="fur" x1=".42" y1="0" x2=".53" y2=".98">
+      <stop stop-color="#878ae0"/>
+      <stop offset=".65" stop-color="#4e5299"/>
+      <stop offset="1" stop-color="#292856"/>
+    </linearGradient>
+    <linearGradient id="paw" x2="0" y2="1">
+      <stop stop-color="#6569af"/>
+      <stop offset="1" stop-color="#2f3067"/>
+    </linearGradient>
+    <linearGradient id="folder" x1=".45" y1="0" x2=".55" y2="1">
+      <stop stop-color="#a2eaff"/>
+      <stop offset=".48" stop-color="#5ab4ff"/>
+      <stop offset="1" stop-color="#3975e8"/>
+    </linearGradient>
+  </defs>
+  <path fill="#315fbd" d="M3 98V51Q3 39 15 39H37C47 39 47 55 57 55H113Q125 55 125 67V98Z"/>
+  <path fill="url(#fur)" d="M13 80Q6 59 14 35L16 11Q16 0 25 5L46 18Q64 13 82 18L103 5Q112 0 112 11L114 35Q122 59 115 80Z"/>
+  <path fill="#ffb2bf" d="M23 31L24 14L39 23ZM105 31L104 14L89 23Z"/>
+  <g fill="#bcfbff">
+    <ellipse cx="41" cy="46" rx="12.5" ry="13"/>
+    <ellipse cx="87" cy="46" rx="12.5" ry="13"/>
+  </g>
+  <g fill="#101325">
+    <ellipse cx="43" cy="46" rx="5" ry="8.5"/>
+    <ellipse cx="85" cy="46" rx="5" ry="8.5"/>
+  </g>
+  <path fill="#ffacb4" d="M58 56Q56 53 60 53H68Q72 53 70 56L66 60Q64 62 62 60Z"/>
+  <path fill="#234ac6" d="M1 79Q0 69 11 69H43C54 69 52 78 63 78H117Q128 78 127 88L123 111Q121 126 106 126H22Q7 126 5 111Z"/>
+  <path fill="url(#folder)" d="M1 76Q0 66 11 66H43C54 66 52 75 63 75H117Q128 75 127 85L123 108Q121 123 106 123H22Q7 123 5 108Z"/>
+  <path fill="#e4f6ff" d="M1 77Q0 66 11 66H43C54 66 52 75 63 75H117Q128 75 127 86Q126 77 117 77H63C52 77 54 68 43 68H11Q2 68 1 77Z"/>
+  <g fill="#174281" opacity=".4">
+    <rect x="17" y="65" width="24" height="26" rx="12"/>
+    <rect x="87" y="74" width="24" height="26" rx="12"/>
+  </g>
+  <g fill="url(#paw)">
+    <rect x="17" y="60" width="24" height="27" rx="12"/>
+    <rect x="87" y="69" width="24" height="27" rx="12"/>
+  </g>
+</svg>

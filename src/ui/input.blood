@@ -37,7 +37,7 @@ priv fn accept(mut a: App) needs { Native } {
     } else if mode=="path" {
         dismiss(mut a)
         browse_to(mut a,value)
-    } else if mode=="rename" || mode=="mkdir" {
+    } else if mode is "rename" | "mkdir" | "new-file" {
         if value=="" { notify(mut a,"Enter a name");return }
         do_file(mut a,mode,value)
         if a.working { dismiss(mut a) }
@@ -49,8 +49,16 @@ priv fn accept(mut a: App) needs { Native } {
     }
 }
 
+priv fn pane_drag(a: App) -> bool {
+    a.drag is "pane" | "path" | "dock"
+}
+
+priv fn file_drag(a: App) -> bool {
+    a.drag is "row" | "files" | "incoming"
+}
+
 priv fn type_in(mut a: App, s: str) needs { Native } {
-    if s=="" || s.contains("\0") { return }
+    if s=="" || s.contains("\0") || pane_drag(a) || file_drag(a) { return }
     a.composition=""
     a.dirty=true
     if a.mode=="" {
@@ -75,10 +83,14 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
     a.dirty=true
     let id=a.focus
     let row=a.settings.row
+    if pane_drag(a) || file_drag(a) {
+        if key=="Escape" || key.ends_with("+Escape") { end_drag(mut a) }
+        return
+    }
     if key=="Escape" {
         a.panes[id].enter_pending=false
         a.panes[id].following=""
-        if a.drag!="" { a.drag="";a.drop="" }
+        if a.drag!="" { end_drag(mut a) }
         else if a.mode!="" { dismiss(mut a) }
         else if a.panes[id].query.text!="" { filter(mut a.panes[id],Edit {},a.home,a.settings.hidden) }
         else if a.preview { action(mut a,"preview off") }
@@ -150,22 +162,26 @@ priv fn edit_click(mut e: Edit, box: Rect, x: i32, extend: bool) needs { Native 
     if !extend { e.anchor=at }
 }
 
-priv fn path_box(b: Rect) -> Rect {
-    let button=places_button(b)
-    let left=button.x+button.w+9
-    rect(left,b.y,b.x+b.w-left-10,BAR_HEIGHT)
-}
-
 priv fn filter_box(b: Rect) -> Rect { rect(b.x+30,b.y+b.h-BAR_HEIGHT,b.w-39,BAR_HEIGHT) }
+
+priv fn divider_at(a: App, x: i32, y: i32) -> Option<u64> {
+    if preview_sidebar(a) && inside(a.preview_box,x,y) { return .None }
+    for i in 0..a.tiles.len() {
+        let t=a.tiles[i]
+        if t.axis>0 && inside(divider(t),x,y) { return .Some(i) }
+    }
+    .None
+}
 
 priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
     let x=e.x
     let y=e.y
     let shift=(e.mods&1)!=0
     a.mouse=e
-    a.drag=""
+    end_drag(mut a)
     a.dirty=true
-    if !right && (a.mode is "" | "path" | "places") && !(a.preview && inside(a.preview_box,x,y)) &&
+    let move_pane=!right && (e.mods&4)!=0
+    if !right && !move_pane && (a.mode is "" | "path" | "places") && !(a.preview && inside(a.preview_box,x,y)) &&
         !(a.mode=="places" && inside(a.popup,x,y)) {
         for id in a.order {
             let b=a.panes[id].box
@@ -182,7 +198,7 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
     if a.mode!="" {
         if a.mode=="path" {
             let b=path_box(a.panes[a.focus].box)
-            if inside(b,x,y) && !right {
+            if inside(b,x,y) && !right && !move_pane {
                 if e.clicks==2 { a.edit.anchor=0;a.edit.caret=a.edit.text.len() }
                 else { edit_click(mut a.edit,b,x,shift) }
                 a.drag="edit"
@@ -204,12 +220,20 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
     }
     a.origin_x=x
     a.origin_y=y
-    if a.preview && (x-a.preview_box.x).abs()<=4 && !right {
+    if preview_sidebar(a) && (x-a.preview_box.x).abs()<=4 && !right {
         if e.clicks==2 { a.preview_width=0;layout(mut a) }
         else { a.drag="preview-size" }
         return
     }
+    if !right {
+        if divider_at(a,x,y) is .Some(i) {
+            if e.clicks==2 { a.tiles[i].ratio=500;layout(mut a) }
+            else { a.handle=i;a.drag="divider" }
+            return
+        }
+    }
     if a.preview && inside(a.preview_box,x,y) {
+        if move_pane { a.drag_source=PREVIEW_ID;a.drag="pane";return }
         a.preview_focus=true
         if y<a.preview_box.y+BAR_HEIGHT { action(mut a,"preview off") }
         else if get("status")=="image" {
@@ -219,18 +243,13 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
         return
     }
     a.preview_focus=false
-    for i in 0..a.tiles.len() {
-        if a.tiles[i].axis>0 && inside(divider(a.tiles[i]),x,y) && !right {
-            if e.clicks==2 { a.tiles[i].ratio=500;layout(mut a) }
-            else { a.handle=i;a.drag="divider" }
-            return
-        }
-    }
     let panes=a.order.clone()
     for id in panes {
         let b=a.panes[id].box
         if !inside(b,x,y) { continue }
         a.focus=id
+        a.drag_source=id
+        if move_pane { a.drag="pane";return }
         if y<b.y+BAR_HEIGHT {
             if right { overlay(mut a,"palette","") }
             else { a.drag="path" }
@@ -249,34 +268,120 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
         }
         let i=if inside(r,x,y) { (y-r.y+a.panes[id].pos.offset)/a.settings.row } else { -1 }
         let at=if i<Native.count(id) { i } else { -1 }
-        if !right || at<0 || !Native.picked(id,at) {
+        // Defer collapsing a group until release so any selected row can drag it.
+        let group=!right && e.clicks!=2 && e.mods==0 && at>=0 && Native.picks(id)>1 && Native.picked(id,at)
+        if !group && (!right || at<0 || !Native.picked(id,at)) {
             pick(mut a.panes[id],at,shift&&!right,(e.mods&2)!=0&&!right,0)
         }
         if right { overlay(mut a,"context","") }
         else if e.clicks==2 && at>=0 { action(mut a,"open") }
+        else if at>=0 && Native.picked(id,at) {
+            a.drag="row"
+            if group { a.pressed_name=fetch("name",id,at) }
+        }
         return
     }
 }
 
-// A thousand motion samples within one cell have the same visual result.
-// Identify only the visual region, keeping drags pixel-accurate.
-priv fn hover(a: App, e: Input) -> (i32,i32) {
-    if a.preview && (e.x-a.preview_box.x).abs()<=4 { return (-4,0) }
-    if a.preview && inside(a.preview_box,e.x,e.y) { return (-2,0) }
-    for i in 0..a.tiles.len() {
-        let t=a.tiles[i]
-        if t.axis>0 && inside(divider(t),e.x,e.y) { return (-3,i.to_i32()) }
+priv const POINTER_CURSOR: i32 = 4
+
+// Motion within the same row, divider or path link needs no repaint.
+@derive(Copy, Eq)
+priv struct Hover {
+    pane: i32 = -1
+    item: i32 = -1
+    cursor: i32 = 0
+    link: Option<PathLink> = .None
+}
+
+priv fn hover(a: App, e: Input) -> Hover needs { Native } {
+    if preview_sidebar(a) && (e.x-a.preview_box.x).abs()<=4 { return Hover {cursor:2} }
+    if divider_at(a,e.x,e.y) is .Some(i) { return Hover {item:i.to_i32(),cursor:a.tiles[i].axis+1} }
+    if a.preview && inside(a.preview_box,e.x,e.y) {
+        return Hover {cursor:if get("status")=="image" {5} else {POINTER_CURSOR}}
     }
     for id in a.order {
         let p=a.panes[id]
         if !inside(p.box,e.x,e.y) { continue }
-        if inside(places_button(p.box),e.x,e.y) { return (id.to_i32(),-4) }
-        let r=list_box(p)
-        if inside(r,e.x,e.y) { return (id.to_i32(),(e.y-r.y+p.pos.offset)/a.settings.row) }
-        if p.query.text!="" && inside(filter_box(p.box),e.x,e.y) { return (id.to_i32(),-3) }
-        return (id.to_i32(),if e.y<p.box.y+BAR_HEIGHT { -2 } else { -1 })
+        let hit=Hover {pane:id.to_i32()}
+        if inside(places_button(p.box),e.x,e.y) { hit.cursor=POINTER_CURSOR }
+        else if e.y<p.box.y+BAR_HEIGHT {
+            if a.mode!="path" || id!=a.focus { hit.link=path_target(p,e.x) }
+            hit.cursor=if hit.link.is_some() { POINTER_CURSOR } else { 1 }
+        } else if p.query.text!="" && inside(filter_box(p.box),e.x,e.y) {
+            hit.cursor=1
+        } else {
+            let r=list_box(p)
+            if inside(r,e.x,e.y) { hit.item=(e.y-r.y+p.pos.offset)/a.settings.row }
+        }
+        return hit
     }
-    (-1,0)
+    Hover {}
+}
+
+priv fn end_drag(mut a: App) {
+    a.pressed_name=""
+    a.drag=""
+    a.drop=""
+}
+
+priv fn file_target(a: App, e: Input) -> Option<u64> {
+    if a.mode!="" || (a.preview && inside(a.preview_box,e.x,e.y)) { return .None }
+    for id in a.order {
+        if !inside(a.panes[id].box,e.x,e.y) { continue }
+        if a.drag!="incoming" && a.panes[id].path==a.panes[a.drag_source].path { return .None }
+        return .Some(id)
+    }
+    .None
+}
+
+priv fn aim_files(mut a: App, e: Input) {
+    a.drop=""
+    if file_target(a,e) is .Some(id) {
+        a.to=id
+        a.drop="copy"
+    }
+}
+
+priv fn drop_files(mut a: App, e: Input) needs { Native } {
+    let .Some(to)=file_target(a,e) else { return }
+    let incoming=a.drag=="incoming"
+    let source=if incoming { to } else { a.drag_source }
+    if !Native.act(source,if incoming { "receive" } else { "transfer" },a.panes[to].path) {
+        reject(mut a,get("progress"))
+        return
+    }
+    a.working=true
+    a.next_job=0
+    a.job_name=""
+}
+
+priv fn past_threshold(a: App, e: Input) -> bool {
+    (e.x-a.origin_x).abs()>5 || (e.y-a.origin_y).abs()>5
+}
+
+priv fn update_dock(mut a: App, e: Input) needs { Native } {
+    if a.drag!="dock" {
+        if !past_threshold(a,e) { return }
+        a.drag="dock"
+        Native.cursor(5)
+    }
+    a.drop=""
+    if a.preview && inside(a.preview_box,e.x,e.y) {
+        if a.drag_source!=PREVIEW_ID {
+            a.to=PREVIEW_ID
+            a.drop=dock_edge(a.preview_box,e.x,e.y)
+        }
+        return
+    }
+    for to in a.order {
+        let r=a.panes[to].box
+        if to!=a.drag_source && inside(r,e.x,e.y) {
+            a.to=to
+            a.drop=dock_edge(r,e.x,e.y)
+            return
+        }
+    }
 }
 
 priv fn motion(mut a: App,e: Input) needs { Native } {
@@ -284,7 +389,7 @@ priv fn motion(mut a: App,e: Input) needs { Native } {
     let y=e.y
     let id=a.focus
     let b=a.panes[id].box
-    if a.drag=="" && a.mode=="" && hover(a,a.mouse)==hover(a,e) {
+    if a.drag=="" && (a.mode is "" | "path") && hover(a,a.mouse)==hover(a,e) {
         a.mouse=e
         return
     }
@@ -314,44 +419,32 @@ priv fn motion(mut a: App,e: Input) needs { Native } {
         layout(mut a)
     } else if a.drag=="pan" {
         let _=Native.preview("pan",0.0,e.dx,e.dy)
-    } else if a.drag=="path" || a.drag=="dock" {
-        if (x-a.origin_x).abs()>5 || (y-a.origin_y).abs()>5 { a.drag="dock" }
-        a.drop=""
-        for to in a.order {
-            let r=a.panes[to].box
-            if to!=id && inside(r,x,y) {
-                a.to=to
-                a.drop=if x<r.x+r.w/4 { "left" } else if x>r.x+r.w*3/4 { "right" }
-                    else if y<r.y+r.h/4 { "top" } else if y>r.y+r.h*3/4 { "bottom" } else { "center" }
-            }
+    } else if a.drag=="files" || (a.drag=="row" && past_threshold(a,e)) {
+        a.drag="files"
+        if !inside(rect(0,0,Native.width(),Native.height()),x,y) {
+            // Hand the gesture to the desktop once. It may consume the button-up.
+            end_drag(mut a)
+            if !Native.act(a.drag_source,"drag-out","") { reject(mut a,get("progress")) }
+        } else {
+            aim_files(mut a,e)
+            Native.cursor(POINTER_CURSOR)
         }
-    } else if a.mode!="" {
+    } else if pane_drag(a) {
+        update_dock(mut a,e)
+    } else if a.mode!="" && a.mode!="path" {
         let previous=a.hot
         for i in 0..a.choices.len() {
             if inside(a.choices[i].box,x,y) { a.hot=i }
         }
         a.dirty=was_dirty || previous!=a.hot
         let button=a.mode=="places" && inside(places_button(b),x,y)
-        Native.cursor(if a.mode=="path" {1} else if button {4} else {0})
-    } else {
-        let cursor:i32=0
-        for pane in a.order {
-            let r=a.panes[pane].box
-            if inside(r,x,y) && (y<r.y+BAR_HEIGHT || (a.panes[pane].query.text!="" && inside(filter_box(r),x,y))) { cursor=1 }
-            if inside(places_button(r),x,y) { cursor=4 }
-        }
-        for t in a.tiles {
-            if t.axis>0 && inside(divider(t),x,y) { cursor=t.axis+1 }
-        }
-        if a.preview && inside(a.preview_box,x,y) { cursor=if get("status")=="image" {5} else {4} }
-        if a.preview && (x-a.preview_box.x).abs()<=4 { cursor=2 }
-        Native.cursor(cursor)
+        Native.cursor(if button {POINTER_CURSOR} else {0})
     }
 }
 
 priv fn wheel(mut a: App,e: Input) needs { Native } {
     a.dirty=true
-    if e.wheel==0.0 { return }
+    if e.wheel==0.0 || pane_drag(a) || file_drag(a) { return }
     if a.mode!="" {
         if a.mode=="places" { scroll_places(mut a,e.wheel>0.0) }
         else if a.mode!="path" { step_choice(mut a,e.wheel>0.0) }
@@ -373,7 +466,11 @@ priv fn wheel(mut a: App,e: Input) needs { Native } {
 }
 
 priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
-    if kind==1 { layout(mut a);a.dirty=true }
+    if kind==1 || kind==19 {
+        if kind==19 { remember_window(mut a,e.x,e.y,Native.now()) }
+        layout(mut a)
+        a.dirty=true
+    }
     else if kind==2 { a.running=false }
     else if kind==3 { key_down(mut a,get("event")) }
     else if kind==4 { type_in(mut a,get("event")) }
@@ -381,12 +478,23 @@ priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
     else if kind==6 { motion(mut a,e) }
     else if kind==7 || kind==9 { mouse_down(mut a,e,kind==9) }
     else if kind==8 {
-        let edge=a.drop.clone()
-        let to=a.to
-        if a.drag=="path" { action(mut a,"path") }
-        if a.drag=="dock" && edge!="" { arrange(mut a,to,edge) }
-        a.drag=""
-        a.drop=""
+        a.mouse=e
+        if a.drag=="files" || (a.drag=="row" && past_threshold(a,e)) {
+            drop_files(mut a,e)
+        } else if a.drag=="row" && a.pressed_name!="" {
+            let at=Native.index(a.drag_source,a.pressed_name)
+            if at>=0 { pick(mut a.panes[a.drag_source],at,false,false,0) }
+        } else if pane_drag(a) {
+            update_dock(mut a,e)
+            if a.drag=="path" { click_path(mut a) }
+            else if a.drop!="" {
+                let edge=a.drop.clone()
+                let to=a.to
+                let source=a.drag_source
+                arrange(mut a,source,to,edge)
+            }
+        }
+        if a.drag!="incoming" { end_drag(mut a) }
         a.dirty=true
     } else if kind==10 { wheel(mut a,e) }
     else if kind==11 {
@@ -397,8 +505,34 @@ priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
     } else if kind==12 {
         a.device_busy=false
         if searchable(a.mode) { refresh_choices(mut a) }
-    } else if kind==13 { a.drag="";a.drop="";a.composition="";a.dirty=true }
-    else if kind==14 { dismiss(mut a);browse_to(mut a,get("event")) }
+    } else if kind==13 { end_drag(mut a);a.composition="";a.dirty=true }
+    else if kind==14 || kind==17 {
+        if a.drag!="incoming" { end_drag(mut a);a.drag="incoming" }
+        aim_files(mut a,e)
+        if kind==17 { drop_files(mut a,e);end_drag(mut a) }
+        a.dirty=true
+    } else if kind==18 && a.drag=="incoming" { end_drag(mut a);a.dirty=true }
     else if kind==15 { notify(mut a,get("event")) }
     else if kind==16 { reject(mut a,get("event")) }
+}
+
+test "file drops follow the visible pane under the pointer, excluding previews and the source directory" {
+    let a=App {home:"/",windows:false,order:[1,0],drag:"files",drag_source:0}
+    a.panes=[
+        Pane {id:0,cwd:"/a",path:"/a",box:rect(0,301,600,300)},
+        Pane {id:1,cwd:"/a",path:"/b",box:rect(0,0,600,300)},
+    ]
+    assert file_target(a,Input {x:5,y:40})==.Some(1)
+    assert file_target(a,Input {x:100,y:300}).is_none()
+    assert file_target(a,Input {x:100,y:350}).is_none()
+    a.panes[1].path="/a"
+    assert file_target(a,Input {x:50,y:55}).is_none()
+    a.drag="incoming"
+    assert file_target(a,Input {x:50,y:55})==.Some(1)
+    a.preview=true
+    a.preview_box=rect(350,0,250,601)
+    assert file_target(a,Input {x:400,y:55}).is_none()
+    assert file_target(a,Input {x:-1,y:55}).is_none()
+    a.mode="delete"
+    assert file_target(a,Input {x:50,y:55}).is_none()
 }

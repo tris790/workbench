@@ -5,14 +5,15 @@ PACKAGES = sdl3 sdl3-ttf libavcodec libavformat libavutil libswresample libswsca
 ifeq ($(WINDOWS),1)
 BUILD ?= build-windows
 EXE = .exe
-LDLIBS += -fuse-ld=lld -mwindows $(BUILD)/ir/blood0.res -lsynchronization -lbcrypt -lws2_32 -lshell32 -lole32 -luuid -lpropsys -lucrt
+RESOURCES := $(BUILD)/icon.res
+LDLIBS += -fuse-ld=lld -mwindows $(BUILD)/ir/blood0.res -lsynchronization -lbcrypt -lws2_32 -lshell32 -luser32 -lgdi32 -lole32 -luuid -lpropsys -lucrt
 else
 BUILD ?= build
 LDLIBS += -pthread
 ifeq ($(shell uname),Darwin)
-LDLIBS += -framework CoreServices -framework CoreFoundation
+LDLIBS += -framework CoreServices -framework CoreFoundation -framework CoreGraphics -framework AppKit -lobjc
 else
-PACKAGES += gio-unix-2.0
+PACKAGES += gio-unix-2.0 wayland-client xcb
 LDLIBS += -ldl
 endif
 endif
@@ -31,10 +32,19 @@ ASSETS := $(patsubst %,$(BUILD)/%,$(wildcard assets/*) config.example.json)
 APP := $(BUILD)/workbench$(EXE)
 .PHONY: all run check clean
 all: $(APP) $(ASSETS)
-$(APP): $(OBJECTS) $(BUILD)/core.a
+$(APP): $(OBJECTS) $(BUILD)/core.a $(RESOURCES)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 ifeq ($(WINDOWS),1)
+ifeq ($(MSYSTEM),UCRT64)
+all: $(BUILD)/.runtime
+$(BUILD)/.runtime: $(APP) scripts/windows/runtime.sh
+	bash scripts/windows/runtime.sh "$(BUILD)" runtime
+	touch "$@"
+endif
+$(BUILD)/icon.res: packaging/workbench.rc packaging/workbench.ico
+	@mkdir -p $(@D)
+	llvm-rc -fo $@ $<
 # Blood 0.0.23 has no COFF staticlib target. Use its Windows LLVM IR and
 # embedded manifest, keeping the same in-process C ABI as the Unix build.
 $(BUILD)/core.a: $(CORE) package.blood package.lock scripts/windows/ir.mk
@@ -74,16 +84,10 @@ clean:
 	rm -rf -- "$(abspath $(BUILD))"
 -include $(OBJECTS:.o=.d)
 
-ifeq ($(WINDOWS),0)
-PREFIX ?= $(HOME)/.local
-APP_ID := io.github.tris790.workbench2
 .PHONY: install
 install: all
-	install -d "$(PREFIX)/bin" "$(PREFIX)/lib/workbench2/assets" "$(PREFIX)/share/applications" "$(PREFIX)/share/icons/hicolor/scalable/apps"
-	install -m755 $(APP) "$(PREFIX)/lib/workbench2/workbench"
-	install -m644 assets/* "$(PREFIX)/lib/workbench2/assets/"
-	install -m644 config.example.json "$(PREFIX)/lib/workbench2/"
-	ln -sfn ../lib/workbench2/workbench "$(PREFIX)/bin/workbench2"
-	install -m644 packaging/$(APP_ID).svg "$(PREFIX)/share/icons/hicolor/scalable/apps/"
-	sed 's|^Exec=workbench2 |Exec="$(PREFIX)/bin/workbench2" |' packaging/$(APP_ID).desktop > "$(PREFIX)/share/applications/$(APP_ID).desktop"
+ifeq ($(WINDOWS),1)
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$(cygpath -aw scripts/windows/install.ps1)" "$$(cygpath -aw "$(BUILD)")"
+else
+	bash scripts/install-linux.sh "$(BUILD)" "$(PREFIX)"
 endif

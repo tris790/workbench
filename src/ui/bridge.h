@@ -15,6 +15,7 @@ typedef struct {
 } Listing;
 extern Listing listings[PANES];
 extern SDL_Window *window;
+void center_window(int width, int height);
 extern SDL_Renderer *renderer;
 extern float scale;
 extern const char *startup_dir;
@@ -39,6 +40,9 @@ static inline char *joined(const char *dir, const char *name) {
     return out;
 }
 bool host_picked(uint64_t id, int i);
+void drop_reset(void);
+int drop_event(const SDL_DropEvent *event, Input *out, float mouse_scale);
+bool drop_copy(const char *destination);
 void services_start(void);
 void services_stop(void);
 int service_event(SDL_Event *event);

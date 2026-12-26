@@ -20,7 +20,9 @@ priv struct Snapshot {
     mode: str
     edit: str
     preview: str
+    previewBounds: Vec<i32> = []
     zoom: i32
+    progress: i32
     working: bool
     message: str
     error: str
@@ -41,8 +43,12 @@ priv fn snapshot(a: App) -> str needs { Native } {
         focus:where_is(a.order,a.focus)+1, mode:a.mode.clone(),edit:a.edit.text.clone(),
         preview:if a.preview {get("status")} else {"off"},
         zoom:(Native.preview("scale",0.0,0,0)*100.0).round().to_i32(),
-        working:a.working, message:if a.working {get("progress")} else {a.notice.clone()},
+        progress:Native.progress(), working:a.working, message:if a.working {get("progress")} else {a.notice.clone()},
         error:a.last_failure.clone(),config:get("config"),rowHeight:a.settings.row,
+    }
+    if a.preview {
+        let b=a.preview_box
+        s.previewBounds=[b.x,b.y,b.w,b.h]
     }
     for id in a.order {
         let p=a.panes[id]
@@ -116,7 +122,8 @@ priv fn automate(mut a: App, line: str) needs { Native } {
         let (y,details)=split_command(rest)
         let xx=std.num.clamp(std.num.parse_i64(x) ?? 0,-100000,100000).to_i32()
         let yy=std.num.clamp(std.num.parse_i64(y) ?? 0,-100000,100000).to_i32()
-        let e=Input { x:xx,y:yy,dx:xx-a.mouse.x,dy:yy-a.mouse.y,clicks:1,wheel:std.num.parse_f64(details) ?? 0.0 }
+        let e=Input { x:xx,y:yy,dx:xx-a.mouse.x,dy:yy-a.mouse.y,clicks:1,
+            mods:if details=="Alt" { 4 } else { 0 },wheel:std.num.parse_f64(details) ?? 0.0 }
         dispatch(mut a,match cmd { "motion"=>6,"up"=>8,"right"=>9,"wheel"=>10,_=>7 },e)
         if cmd=="click" { dispatch(mut a,8,e) }
     } else {

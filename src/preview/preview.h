@@ -15,6 +15,7 @@ void preview_scroll(int lines);
 void preview_draw(SDL_FRect area);
 
 // Borrowed until eviction. A pending or unsupported image returns NULL.
+SDL_Texture *preview_app_icon(bool terminal, const char *editor);
 SDL_Texture *preview_thumbnail(const char *path);
 
 // 0 fits, a positive factor zooms around the cursor, -1 is actual size.

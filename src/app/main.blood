@@ -60,6 +60,10 @@ pub fn run() -> i32 needs { Native } {
     let _=add_pane(mut a,a.home.clone())
     if !Native.graphics() { return 1 }
     preset(mut a,a.settings.layout)
+    // Wayland places the first frame. Give the settings worker a bounded
+    // chance to supply the restored size before mapping the window.
+    let first_frame=Native.now()+50
+    let config_received=false
     let delay:i32=0
     while a.running {
         let e=Input {}
@@ -67,7 +71,8 @@ pub fn run() -> i32 needs { Native } {
         if kind!=0 { dispatch(mut a,kind,e) }
         let now=Native.now()
         let busy=update(mut a,now)
-        if a.dirty { paint(mut a) }
+        if kind==11 { config_received=true }
+        if a.dirty && (config_received || now>=first_frame) { paint(mut a) }
         if a.waiting {
             if idle(a) { a.waiting=false }
             else if now>=a.deadline { a.waiting=false;reject(mut a,"Wait timed out") }
@@ -82,6 +87,7 @@ pub fn run() -> i32 needs { Native } {
         } else {
             delay=if busy || a.waiting || a.wait_until>now { 5 } else { 34 }
         }
+        persist_layout(mut a,now)
     }
     if a.last_failure=="" || get("scripting")=="" { 0 } else { 1 }
 }

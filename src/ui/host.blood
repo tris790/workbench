@@ -43,6 +43,7 @@ extern service Native {
     fn single(id: u64) -> i32 = "host_single"
     fn picks(id: u64) -> i32 = "host_picks"
     fn act(id: u64, op: [u8], target: [u8]) -> bool = "host_act"
+    fn progress() -> i32 = "host_progress"
     fn task() -> i32 = "host_task"
     fn preview(op: [u8], value: f64, x: i32, y: i32) -> f64 = "host_preview"
     fn devices() -> i32 = "host_devices"

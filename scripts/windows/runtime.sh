@@ -4,12 +4,16 @@ set -euo pipefail
 build=${1:?Expected the Windows build directory}
 prefix=${MINGW_PREFIX:-/ucrt64}
 [[ -d "$prefix/bin" ]] || { echo "Missing UCRT64 runtime under $prefix" >&2; exit 1; }
-stage=$(mktemp -d "$build/package.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-destination="$stage/Workbench"
-mkdir -p "$destination"
-cp -R "$build/workbench.exe" "$build/assets" "$build/config.example.json" docs/windows.md "$destination/"
-llvm-strip "$destination/workbench.exe"
+if [[ ${2:-} == runtime ]]; then
+    destination="$build"
+else
+    stage=$(mktemp -d "$build/package.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    destination="$stage/Workbench"
+    mkdir -p "$destination"
+    cp -R "$build/workbench.exe" "$build/assets" "$build/config.example.json" docs/windows.md "$destination/"
+    llvm-strip "$destination/workbench.exe"
+fi
 
 # Walk the PE import tables. Resolve only from the selected SDK. Never copy
 # system files or libraries from the working directory or arbitrary PATH.
@@ -28,7 +32,7 @@ for ((i=0; i<${#queue[@]}; ++i)); do
         seen[$key]=1
         file=${libraries[$key]:-}
         if [[ -n $file ]]; then
-            cp "$file" "$destination/"
+            cp -u "$file" "$destination/"
             queue+=("$file")
         elif [[ -n ${WINDIR:-} && ! -f "$WINDIR/System32/$name" && $key != api-ms-* && $key != ext-ms-* ]]; then
             echo "Missing dependency $name imported by ${queue[i]}" >&2
@@ -36,6 +40,7 @@ for ((i=0; i<${#queue[@]}; ++i)); do
         fi
     done <<<"$imports"
 done
+if [[ ${2:-} == runtime ]]; then exit 0; fi
 if [[ ${MSYSTEM:-} == UCRT64 ]]; then
     mkdir -p "$destination/licenses"
     packages=$(pacman -Qoq "${queue[@]:1}" | sort -u)

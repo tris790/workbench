@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Path</title>
+  <defs>
+    <linearGradient id="tab" x1=".15" y1=".05" x2=".8" y2=".5">
+      <stop stop-color="#ffbb7a"/>
+      <stop offset=".5" stop-color="#ff7865"/>
+      <stop offset="1" stop-color="#e43369"/>
+    </linearGradient>
+    <linearGradient id="cover" x1=".2" y1="0" x2=".62" y2="1">
+      <stop stop-color="#505275"/>
+      <stop offset=".46" stop-color="#353651"/>
+      <stop offset="1" stop-color="#202136"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".35" y2="1">
+      <stop stop-color="#8685a8"/>
+      <stop offset="1" stop-color="#373654"/>
+    </linearGradient>
+    <linearGradient id="prompt" x2="0" y2="1">
+      <stop stop-color="#ffbf87"/>
+      <stop offset="1" stop-color="#ff745e"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tab)" d="M6 89V29Q6 14 21 14H45C57 14 57 26 69 26H107Q122 26 122 41V89Z"/>
+  <path fill="#ffdfbf" opacity=".7" d="M6 30Q6 14 21 14H45C57 14 57 26 69 26H107Q122 26 122 42Q120 28 107 28H69C57 28 57 16 45 16H21Q8 16 6 30Z"/>
+  <rect x="5" y="37" width="118" height="78" rx="17" fill="#13132a"/>
+  <rect x="5" y="36" width="118" height="76" rx="17" fill="url(#rim)"/>
+  <rect x="7" y="38" width="114" height="73" rx="15" fill="url(#cover)"/>
+  <path d="M29 77C42 54 51 94 65 71" fill="none" stroke="url(#prompt)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 53L78 94" stroke="#fff2e7" stroke-width="11" stroke-linecap="round"/>
+</svg>

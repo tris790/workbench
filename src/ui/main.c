@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "platform/drag.h"
 #include "preview/preview.h"
 #include "wb_core.h"
 #include <SDL3/SDL_main.h>
@@ -17,6 +18,15 @@ static SDL_Cursor *cursors[6];
 static Uint64 started, first, useful, event_ts, samples[2048];
 static unsigned sample_count;
 static float mouse_scale = 1;
+
+void center_window(int width, int height) {
+    // Use the requested dimensions, since the resize can still be in flight.
+    SDL_Rect area;
+    if (strcmp(SDL_GetCurrentVideoDriver(), "wayland") &&
+        SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &area))
+        SDL_SetWindowPosition(window, area.x + SDL_max(0, (area.w - width) / 2),
+                              area.y + SDL_max(0, (area.h - height) / 2));
+}
 
 uint64_t host_now(void) {
     return SDL_GetTicks();
@@ -140,19 +150,25 @@ static void coalesce(SDL_Event *event) {
 }
 int host_poll(Input *out, int delay) {
     SDL_Event e;
-    static bool redraw;
+    static bool redraw, completed;
+    if (completed) {
+        drop_reset();
+        completed = false;
+    }
     if (redraw) {
         redraw = false;
         return 1;
     }
     redraw = preview_tick();
     if (!SDL_WaitEventTimeout(&e, redraw ? 0 : delay)) {
+        drag_poll(NULL);
         if (redraw) {
             redraw = false;
             return 1;
         }
         return 0;
     }
+    drag_poll(&e);
     out->mods = modifiers(SDL_GetModState());
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_WHEEL ||
         e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_TEXT_INPUT)
@@ -166,8 +182,15 @@ int host_poll(Input *out, int delay) {
         if (!density())
             return 2;
         return 1;
-    case SDL_EVENT_WINDOW_EXPOSED:
     case SDL_EVENT_WINDOW_RESIZED:
+        if (e.window.windowID == SDL_GetWindowID(window) &&
+            !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN))) {
+            out->x = e.window.data1;
+            out->y = e.window.data2;
+            return 19;
+        }
+        return 1;
+    case SDL_EVENT_WINDOW_EXPOSED:
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         return 1;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -208,14 +231,22 @@ int host_poll(Input *out, int delay) {
             return event_string(3, "Alt+Left");
         if (e.button.button == SDL_BUTTON_X2)
             return event_string(3, "Alt+Right");
-        return e.button.button == SDL_BUTTON_RIGHT ? 9 : 7;
+        if (e.button.button == SDL_BUTTON_RIGHT)
+            return 9;
+        return e.button.button == SDL_BUTTON_LEFT ? 7 : 0;
     case SDL_EVENT_MOUSE_WHEEL:
         out->x = (int)(e.wheel.mouse_x * mouse_scale);
         out->y = (int)(e.wheel.mouse_y * mouse_scale);
         out->wheel = (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1) * e.wheel.y;
         return 10;
+    case SDL_EVENT_DROP_BEGIN:
+    case SDL_EVENT_DROP_POSITION:
     case SDL_EVENT_DROP_FILE:
-        return event_string(14, e.drop.data);
+    case SDL_EVENT_DROP_COMPLETE:
+        if (e.drop.windowID != SDL_GetWindowID(window))
+            return 0;
+        completed = e.type == SDL_EVENT_DROP_COMPLETE;
+        return drop_event(&e.drop, out, mouse_scale);
     default:
         return service_event(&e);
     }
@@ -271,6 +302,7 @@ int main(int argc, char **argv) {
     scripting = script != NULL;
     if (scripting)
         SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     SDL_SetAppMetadata("Workbench", "0.1.0", "io.github.tris790.workbench2");
     if (!SDL_Init(SDL_INIT_VIDEO) || !TTF_Init())
         goto fail;
@@ -278,6 +310,8 @@ int main(int argc, char **argv) {
     if (!window)
         goto fail;
     SDL_SetWindowMinimumSize(window, 380, 200);
+    center_window(1120, 720);
+    drag_init(window);
     services_start();
     if (script) {
         FILE *stream = stdin;
@@ -301,6 +335,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Blood: %s\n", blood_last_trap_msg());
         code = 1;
     }
+    drag_shutdown();
+    drop_reset();
     services_stop();
     listings_shutdown();
     if (graphics_ready)

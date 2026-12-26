@@ -118,5 +118,10 @@ priv fn apply_settings(mut a: App, config: Settings) needs { Native } {
     else if preview || width { layout(mut a) }
     if a.mode=="places" { refresh_choices(mut a) }
     if a.was_loaded { notify(mut a,"Settings reloaded") }
+    else {
+        restore_layout(mut a)
+        a.saved_layout=encode_layout(a)
+        a.saved_focus=a.focus
+    }
     a.was_loaded=true
 }

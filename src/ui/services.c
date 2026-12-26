@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "core/filetypes.h"
 #include "platform/system.h"
 #include "preview/preview.h"
 #include <stdio.h>
@@ -44,11 +45,17 @@ static bool write_new(const char *path, const void *data, size_t size, bool priv
     if (!file)
         return false;
     bool ok = fwrite(data, 1, size, file) == size;
-    return fclose(file) == 0 && ok;
+    ok = fclose(file) == 0 && ok;
+    if (!ok)
+        SDL_RemovePath(path);
+    return ok;
 }
 static Uint32 message;
 static SDL_AtomicInt closing;
-static SDL_Semaphore *ack;
+static SDL_Semaphore *ack, *stop_monitor;
+static SDL_Thread *monitor_thread;
+static char *layout_path, *initial_layout;
+static void *pending_layout;
 static char *settings, *config_path, *line, *home, *cwd, *clipboard;
 static bool config_ready, opening_editor;
 static const char *downloads, *pictures, *documents;
@@ -66,7 +73,7 @@ static void publish(int code, void *data) {
         SDL_free(data);
 }
 
-static char *settings_path(void) {
+static char *settings_path(char **layout) {
     const char *override = SDL_getenv("WORKBENCH_CONFIG");
     if (override && *override) {
 #ifdef _WIN32
@@ -84,6 +91,7 @@ static char *settings_path(void) {
     const char *base = SDL_getenv("XDG_CONFIG_HOME");
     char *root = base && *base == '/' ? SDL_strdup(base) : joined(home, ".config");
 #endif
+    *layout = joined(root, "workbench2/layout.json");
     char *path = joined(root, "workbench2/config.json");
     SDL_free(root);
     return path;
@@ -117,10 +125,41 @@ static bool ensure_config(void) {
     return ok || (SDL_GetPathInfo(config_path, &info) && info.type == SDL_PATHTYPE_FILE);
 }
 
+// Only the settings worker writes layouts. Coalesce intermediate sizes and
+// replace the last complete file only after the new file closes successfully.
+static void flush_layout(void) {
+    char *data = SDL_SetAtomicPointer(&pending_layout, NULL);
+    if (!data)
+        return;
+    char *tmp = NULL;
+    SDL_asprintf(&tmp, "%s.%" SDL_PRIu64 ".tmp", layout_path, SDL_GetTicksNS());
+    bool ok = tmp && write_new(tmp, data, SDL_strlen(data), true);
+    if (ok && !SDL_RenamePath(tmp, layout_path)) {
+        SDL_RemovePath(tmp);
+        ok = false;
+    }
+    if (!ok) {
+        SDL_Log("Could not save layout to %s", layout_path);
+        publish(NOTICE, SDL_strdup("Could not save pane layout"));
+    }
+    SDL_free(tmp);
+    SDL_free(data);
+}
+
 static int SDLCALL monitor(void *unused) {
     (void)unused;
     if (!ensure_config())
         publish(NOTICE, SDL_strdup("Could not create config.json · check the configuration folder"));
+    SDL_PathInfo layout_info;
+    if (SDL_GetPathInfo(layout_path, &layout_info) && layout_info.type == SDL_PATHTYPE_FILE &&
+        layout_info.size <= 16384) {
+        size_t n;
+        initial_layout = SDL_LoadFile(layout_path, &n);
+        if (initial_layout && memchr(initial_layout, 0, n)) {
+            SDL_free(initial_layout);
+            initial_layout = NULL;
+        }
+    }
     // Resolve redirected/localized folders off the UI thread, before the first config event.
     downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
     pictures = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
@@ -146,8 +185,10 @@ static int SDLCALL monitor(void *unused) {
             prior = info;
             first = false;
         }
-        SDL_Delay(280);
+        flush_layout();
+        SDL_WaitSemaphoreTimeout(stop_monitor, 280);
     }
+    flush_layout();
     return 0;
 }
 static int SDLCALL scan_devices(void *unused) {
@@ -245,11 +286,21 @@ void services_start(void) {
     const char *dir = SDL_GetUserFolder(SDL_FOLDER_HOME);
     home = SDL_strdup(dir ? dir : "/");
     cwd = SDL_GetCurrentDirectory();
-    config_path = settings_path();
-    start(monitor, "settings", NULL);
+    config_path = settings_path(&layout_path);
+    if (!layout_path) // A custom config gets its own adjacent state file.
+        SDL_asprintf(&layout_path, "%s.layout.json", config_path);
+    stop_monitor = SDL_CreateSemaphore(0);
+    monitor_thread = SDL_CreateThread(monitor, "settings", NULL);
+    if (!monitor_thread)
+        SDL_Log("Cannot start settings: %s", SDL_GetError());
 }
 void services_stop(void) {
     SDL_SetAtomicInt(&closing, 1);
+    SDL_SignalSemaphore(stop_monitor);
+    SDL_WaitThread(monitor_thread, NULL);
+    SDL_DestroySemaphore(stop_monitor);
+    SDL_free(initial_layout);
+    SDL_free(layout_path);
     SDL_free(mounted);
     SDL_free(settings);
     SDL_free(line);
@@ -311,13 +362,15 @@ static int SDLCALL edit_config(void *data) {
 typedef struct {
     char *exe, **args;
     int n;
-    bool default_app;
+    bool default_app, terminal, editor;
 } Launch;
 static Launch pending;
 static int SDLCALL run_app(void *data) {
     Launch *cmd = data;
     char error[1024] = {0};
-    bool ok = cmd->default_app ? open_default(cmd->exe, error, sizeof error)
+    bool ok = cmd->terminal ? open_terminal(cmd->exe, error, sizeof error)
+            : cmd->editor ? open_text_editor(cmd->exe, error, sizeof error)
+            : cmd->default_app ? open_default(cmd->exe, error, sizeof error)
                                : launch(cmd->exe, (const char **)cmd->args, cmd->n, error, sizeof error);
     if (!ok)
         publish(NOTICE, SDL_strdup(*error ? error : "Could not open application"));
@@ -351,7 +404,11 @@ uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capa
         v = event_text;
     else if (IS(key, "selected"))
         v = selection_path(id, index);
-    else if (IS(key, "name"))
+    else if (IS(key, "archive")) {
+        const char *name = browser_entry(listings[id].browser, index).name;
+        const char *dot = name ? strrchr(name, '.') : NULL;
+        v = dot && extension_in(dot + 1, WB_ARCHIVES) ? "yes" : "";
+    } else if (IS(key, "name"))
         v = browser_entry(listings[id].browser, index).name;
     else if (IS(key, "error"))
         v = browser_error(listings[id].browser);
@@ -359,6 +416,8 @@ uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capa
         v = preview_status();
     else if (IS(key, "progress"))
         v = task_message();
+    else if (IS(key, "layout") && config_ready)
+        v = initial_layout;
     else if (IS(key, "settings"))
         v = settings;
     else if (IS(key, "config"))
@@ -385,6 +444,10 @@ uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capa
             v = d->path;
         if (IS(key, "device-kind"))
             v = d->kind;
+        if (IS(key, "device-total") && d->total_bytes) {
+            format_bytes(space, sizeof space, d->total_bytes);
+            v = space;
+        }
         if (IS(key, "device-free") && d->total_bytes) {
             format_bytes(space, sizeof space, d->free_bytes);
             v = space;
@@ -429,7 +492,18 @@ bool host_send(SLICE(key), SLICE(value)) {
         return false;
     char *s = copy_str(value, value_len);
     bool ok = true;
-    if (IS(key, "clipboard"))
+    if (IS(key, "layout")) {
+        if (!s)
+            return false;
+        SDL_free(SDL_SetAtomicPointer(&pending_layout, s));
+        return true;
+    }
+    if (IS(key, "window-size")) {
+        int w, h;
+        ok = s && SDL_sscanf(s, "%d %d", &w, &h) == 2 && SDL_SetWindowSize(window, w, h);
+        if (ok)
+            center_window(w, h);
+    } else if (IS(key, "clipboard"))
         ok = SDL_SetClipboardText(s);
     else if (IS(key, "preview"))
         preview_select(s);
@@ -446,11 +520,13 @@ bool host_send(SLICE(key), SLICE(value)) {
             return true;
         }
         ok = opening_editor;
-    } else if (IS(key, "open") || IS(key, "launch")) {
+    } else if (IS(key, "open") || IS(key, "launch") || IS(key, "terminal") || IS(key, "edit-file")) {
         Launch *cmd = SDL_malloc(sizeof(*cmd));
         *cmd = pending;
         pending = (Launch){0};
-        cmd->default_app = !IS(key, "launch");
+        cmd->default_app = IS(key, "open");
+        cmd->terminal = IS(key, "terminal");
+        cmd->editor = IS(key, "edit-file");
         cmd->exe = s;
         start(run_app, "launch", cmd);
         return true;

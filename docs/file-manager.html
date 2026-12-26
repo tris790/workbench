@@ -30,15 +30,22 @@ main { font:12px/1.25 var(--mono); font-variant-ligatures:none; user-select:none
 .y>.splitter::after { inset:-3px 0 }
 .splitter:hover,.splitter.drag { background:var(--accent-blue) }
 .pane,.preview { overflow:hidden; background:var(--surface); container-type:inline-size }
+.pane.receiving { position:relative }
+.pane.receiving::after { content:""; position:absolute; inset:0; pointer-events:none; background:#7cabff2b; border:1px solid #8fb4ffa1 }
 .path,.preview header {
   flex:none; display:flex; align-items:center; min-width:0; height:var(--bar);
   background:var(--path); border-bottom:1px solid #303243; color:#a8b1cb;
   padding:0 10px; white-space:nowrap; cursor:text; touch-action:none;
 }
-.path span,.preview header span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.path b { color:#d7dcee; font-weight:500 }
+.path>span,.preview header span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.path button { height:var(--bar); white-space:pre }
+.pane:not(.moving) .path button:hover { background:#353d57; box-shadow:0 0 0 2px #353d57 }
+.pane:not(.moving) .path button:active { background:#344668; box-shadow:0 0 0 2px #344668 }
+.path button:last-child { color:#d7dcee; font-weight:500 }
 .current .path { color:#b2c8ea; background:#272c40; border-color:#526486 }
-.current .path b { color:var(--accent-blue); font-weight:600 }
+.current .path button:last-child { color:var(--accent-blue); font-weight:600 }
+.pane.moving .path, .preview.moving header { border-color:var(--accent-blue) }
+.moving, .moving * { cursor:move }
 .path:focus-within { box-shadow:inset 0 -1px var(--accent-blue) }
 .path input { flex:1; color:#e3ebff; user-select:text }
 .files { flex:1; display:flex; min-height:0; padding:var(--list-inset) }
@@ -77,7 +84,7 @@ mark { color:#b0d2ff; background:none; font-weight:bold }
 .filter svg { width:13px }
 @keyframes rise { from { transform:translateY(100%) } }
 @media(prefers-reduced-motion:reduce) { .filter:not([hidden]) { animation:none } }
-.preview { flex:0 0 min(32%,360px); border-left:1px solid var(--edge) }
+#desk>.preview { flex:0 0 min(32%,360px); border-left:1px solid var(--edge) }
 .preview header { cursor:pointer; justify-content:space-between; gap:10px }
 .preview .visual { display:grid; place-items:center; min-height:0; flex:1; position:relative; overflow:auto; padding:9px }
 .visual img { position:absolute; width:100%; height:100%; padding:9px; object-fit:contain }
@@ -104,6 +111,10 @@ mark { color:#b0d2ff; background:none; font-weight:bold }
 #command::placeholder { color:var(--sub) }
 #actions { overflow:auto; max-height:233px; padding:4px; scrollbar-width:thin; scrollbar-color:#454962 transparent }
 #actions button { min-height:25px }
+#actions .capacity { display:grid; justify-items:center; gap:4px; width:60px }
+#actions .capacity svg { width:16px; height:16px }
+#actions button:has(.capacity) { justify-content:flex-start; gap:12px; min-height:58px }
+#actions .capacity ~ small { margin-left:auto }
 #actions button.hot { background:#384769; color:#eff4ff }
 #actions button.hot small { color:#b9cbee }
 #toast { left:50%; transform:translateX(-50%); bottom:14px; max-width:94%; width:max-content; padding:6px 11px; pointer-events:none; overflow-wrap:anywhere }
@@ -124,7 +135,7 @@ mark { color:#b0d2ff; background:none; font-weight:bold }
 @media(min-width:1000px) { #desk { height:474px } }
 @media(max-width:525px) {
   main { font-size:11.5px }
-  .preview { position:absolute; z-index:4; inset:0 0 0 auto; width:68%; box-shadow:-8px 0 25px #1113 }
+  #desk>.preview { position:absolute; z-index:4; inset:0 0 0 auto; width:68%; box-shadow:-8px 0 25px #1113 }
 }
 </style>
 <style>
@@ -248,6 +259,7 @@ const $=s=>document.querySelector(s), app=$('main'), tiles=$('#tiles');
 const preview=$('.preview'), palette=$('#palette'), command=$('#command'), menu=$('#menu');
 
 const paths={
+ terminal:'M2 4h20v16H2ZM6 9l3 3-3 3m6 0h5',editor:'M3 21l1-6L17 2l5 5L9 20ZM14 5l5 5',
  rail:'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M9 4v16',
  panel:'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M15 4v16',
  folder:'M3 6a2 2 0 0 1 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM3 10h18',
@@ -268,7 +280,6 @@ const paths={
 const svg=body=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+body+'</svg>';
 function icon(name,color='currentColor'){return svg('<path d="'+paths[name]+'" fill="none" stroke="'+color+'" stroke-width="'+(name==='more'?3.4:1.75)+'" stroke-linecap="round" stroke-linejoin="round"/>')}
 const folder=svg('<path fill="#d99c42" d="M1.4 6a2 2 0 0 1 2-2H9l2.5 2.3h9q2 0 2 2v10q0 2-2 2h-17q-2 0-2-2Z"/><path fill="#ffe4a4" d="M3 8h18v10H3Z"/><rect x="1.4" y="9" width="21.1" height="11.3" rx="1.8" fill="#ffd078"/>');
-const logos=[svg('<path fill="#27a7ef" d="m2 8 3-2 13 10V1l5 2v18l-5 2L2 10z"/><path fill="#0076c6" d="m2 15 16-14v6L5 19l-3-2z"/><path fill="#4ab4ef" d="m18 1 5 2v18l-5 2z"/>'),svg('<rect x="1" y="3" height="18" width="22" rx="3" fill="#aca5ed"/><rect x="2.5" y="6" height="13" width="19" rx="1" fill="#121927"/><path stroke="white" fill="none" stroke-width="1.5" d="m6 9 3.5 3.5L6 16m5 0h6"/>'),folder];
 function landscape(seed){
   const c=document.createElement('canvas'),g=c.getContext('2d'),W=c.width=720,H=c.height=840;
   function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
@@ -422,21 +433,65 @@ function notice(text){
 function typingFocus(){
   (active.query?active.find:app).focus({preventScroll:true})
 }
+let paneSerial=0, fileDrag=null;
 function makePane(cwd,initial=null){
   const node=el('section','pane');
-  node.innerHTML='<div class="path" title="Click to edit · Drag to move · Right-click for commands"><span></span><input hidden aria-label="Full path" autocomplete="off" spellcheck="false"></div>'+
+  node.innerHTML='<div class="path" title="Click a folder to open it · Click elsewhere to edit · Drag to move · Right-click for commands"><span></span><input hidden aria-label="Full path" autocomplete="off" spellcheck="false"></div>'+
     '<div class="files"><div class="list" role="listbox" aria-multiselectable="true"></div></div>'+
     '<div class="filter" hidden>'+icon('search')+'<input spellcheck="false" autocomplete="off" aria-label="Filter files"></div>';
-  const p={node,cwd,scope:cwd,back:cwd==='/'?[]:[parent(cwd)],forward:[],query:'',sort:'name',dir:1,
+  const p={node,serial:paneSerial++,cwd,scope:cwd,back:cwd==='/'?[]:[parent(cwd)],forward:[],query:'',sort:'name',dir:1,
     cursor:initial,anchor:initial,picks:new Set(initial?[initial]:[]),shown:[],saved:null,
     list:node.querySelector('.list'),path:node.querySelector('.path'),edit:node.querySelector('.path input'),
     filter:node.querySelector('.filter'),find:node.querySelector('.filter input')};
-  node.addEventListener('pointerdown',()=>focusPane(p));
-  p.path.onpointerdown=e=>movePane(e,p);
+  node.addEventListener('pointerdown',e=>{
+    focusPane(p);
+    if(e.altKey||p.path.contains(e.target))movePane(e,p)
+  });
   p.path.oncontextmenu=e=>{e.preventDefault();focusPane(p);openPalette()};
   p.edit.onblur=()=>endEdit(p);
   p.find.oninput=()=>filter(p,p.find.value);
   const files=node.querySelector('.files');
+  p.list.ondragstart=e=>{
+    const item=e.target.closest('.item');
+    if(!item||drag){e.preventDefault();return}
+    const f=p.shown[+item.dataset.i];
+    if(!p.picks.has(f))select(p,f);
+    fileDrag={from:p.scope,items:[...p.picks]};
+    e.dataTransfer.effectAllowed='copy';
+    e.dataTransfer.setData('application/x-workbench-sample','copy')
+  };
+  p.list.ondragend=()=>{fileDrag=null;all().forEach(a=>a.node.classList.remove('receiving'))};
+  node.ondragover=e=>{
+    if(!fileDrag&&!e.dataTransfer.types.includes('Files'))return;
+    e.preventDefault();
+    const ok=fileDrag?.from!==p.scope;
+    node.classList.toggle('receiving',ok);
+    e.dataTransfer.dropEffect=ok?'copy':'none'
+  };
+  node.ondragleave=e=>{if(!node.contains(e.relatedTarget))node.classList.remove('receiving')};
+  node.ondrop=e=>{
+    e.preventDefault();
+    node.classList.remove('receiving');
+    if(fileDrag?.from===p.scope||!known.has(p.scope))return;
+    // Only simulate copies. Never read the contents of a real dropped file.
+    const items=fileDrag?.items??Array.from(e.dataTransfer.files,f=>F(f.name,f.size+' B'));
+    const dest=data[p.scope]??=[];
+    let copied=0;
+    for(const f of items){
+      if(dest.some(other=>other.name===f.name))continue;
+      if(f.type==='folder'){
+        const src=join(fileDrag.from,f.name),to=join(p.scope,f.name);
+        if(p.scope===src||p.scope.startsWith(src+'/'))continue;
+        for(const dir of [...known])if(dir===src||dir.startsWith(src+'/')){
+          const path=to+dir.slice(src.length);
+          known.add(path);data[path]=(data[dir]||[]).map(entry=>({...entry}))
+        }
+      }
+      dest.push({...f});copied++
+    }
+    all().filter(a=>a.scope===p.scope).forEach(a=>draw(a));
+    notice('Simulated copy · '+copied+' of '+items.length)
+  };
   files.onclick=e=>{
     const item=e.target.closest('.item');
     if(e.target.closest('button'))return;
@@ -453,9 +508,14 @@ function makePane(cwd,initial=null){
   return p
 }
 function pathText(p){
-  const s=p.path.firstChild,split=p.scope.lastIndexOf('/')+1;
-  const b=el('b');b.textContent=p.scope.slice(split);
-  s.replaceChildren(p.scope.slice(0,split),b);
+  const s=p.path.firstChild;
+  s.replaceChildren();
+  for(const part of p.scope.matchAll(/[^/]+|\//g)){
+    if(part[0]==='/'){s.append('/');continue}
+    const b=el('button');
+    b.textContent=part[0];b.dataset.path=p.scope.slice(0,part.index+part[0].length);
+    s.append(b)
+  }
   p.list.setAttribute('aria-label',p.scope);
   if(p.edit.hidden)p.edit.value=p.scope
 }
@@ -522,6 +582,7 @@ function draw(p,first=false){
   const list=document.createDocumentFragment();
   p.shown.forEach((f,i)=>{
     const main=el('div','item');
+    main.draggable=true;
     main.dataset.i=i;main.setAttribute('role','option');main.title=f.name+' · '+f.date;
     const label=el('div','label'),name=el('span'),pos=hits(f.name,q);
     label.innerHTML=fileicon(f);
@@ -585,8 +646,44 @@ function step(p,i,e){
 // Branches own geometry. Leaf objects retain their own DOM and navigation state.
 const split=(axis,a,b,ratio=.5)=>({axis,a,b,ratio});
 let active=makePane(start,entries[3]), root=split('x',active,makePane(downloads));
-let parked=[],drag=null;
-const all=(n=root)=>n.axis?[...all(n.a),...all(n.b)]:[n];
+const previewPane={node:preview};
+let parked=[],drag=null,previewDocked=false;
+const all=(n=root)=>n.axis?[...all(n.a),...all(n.b)]:n===previewPane?[]:[n];
+// Save the split tree independently of the simulated files and DOM.
+const layoutKey='workbench.mockup.layout.v1';
+window.addEventListener('pagehide',()=>{
+  const panes=all().sort((a,b)=>a.serial-b.serial);
+  const pack=n=>n.axis?[n.axis,n.ratio,pack(n.a),pack(n.b)]:n===previewPane?'preview':panes.indexOf(n);
+  try{
+    localStorage.setItem(layoutKey,JSON.stringify({tree:pack(root),focus:panes.indexOf(active),preview:!preview.hidden}))
+  }catch{} // Storage may be disabled for local files.
+});
+function restoreLayout(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(layoutKey));
+    if(!saved)return;
+    const panes=all(),used=new Set();
+    let count=0;
+    function unpack(n){
+      if(++count>65)throw Error();
+      if(Array.isArray(n)){
+        const [axis,r,a,b]=n;
+        if(!['x','y'].includes(axis)||!Number.isFinite(r)||r<=0||r>=1)throw Error();
+        return split(axis,unpack(a),unpack(b),r)
+      }
+      if(used.has(n))throw Error();
+      used.add(n);
+      if(n==='preview')return previewPane;
+      if(!Number.isInteger(n)||n<0||n>=32)throw Error();
+      while(panes.length<=n)panes.push(makePane(samplePaths[panes.length%samplePaths.length]));
+      return panes[n]
+    }
+    const next=unpack(saved.tree);
+    if(!Number.isInteger(saved.focus)||!used.has(saved.focus))return;
+    root=next;active=panes[saved.focus];
+    previewDocked=used.has('preview');preview.hidden=saved.preview!==true
+  }catch{} // Keep the default layout if the stored tree cannot be read.
+}
 function replace(n,target,next){
   if(n===target)return next;
   if(!n.axis)return n;
@@ -609,6 +706,7 @@ function preset(count){
   if(keep>=count)[v[0],v[keep]]=[active,v[0]];
   while(v.length<count)v.push(makePane(samplePaths[v.length%samplePaths.length]));
   parked=v.slice(count);
+  previewDocked=false;
   if(count===1)root=v[0];
   if(count===2)root=split('x',v[0],v[1]);
   if(count===3)root=split('x',v[0],split('x',v[1],v[2]),1/3);
@@ -620,13 +718,17 @@ function addPane(axis){
   root=replace(root,active,split(axis,active,p));active=p;render()
 }
 function closePane(){
-  if(!root.axis)return;
+  if(all().length===1)return;
   const v=all(),idx=v.indexOf(active);
   root=replace(root,active,null);
   active=v[idx-1]||v[idx+1];render()
 }
 function dock(p,to,edge='center'){
   if(!to||to===p)return;
+  if(!previewDocked&&(p===previewPane||to===previewPane)){
+    root=split('x',root,previewPane,tiles.offsetWidth/$('#desk').offsetWidth);
+    previewDocked=true
+  }
   if(edge==='center'){
     const marker={};
     root=replace(root,p,marker);root=replace(root,to,p);root=replace(root,marker,to)
@@ -638,7 +740,15 @@ function dock(p,to,edge='center'){
   }
   render()
 }
+function visibleTile(n){
+  if(preview.hidden&&n.axis){
+    if(n.a===previewPane)return n.b;
+    if(n.b===previewPane)return n.a
+  }
+  return n
+}
 function minSize(n,axis){
+  n=visibleTile(n);
   if(!n.axis)return axis==='x'?136:128;
   const a=minSize(n.a,axis),b=minSize(n.b,axis);
   return n.axis===axis?a+b+1:Math.max(a,b)
@@ -667,6 +777,8 @@ function track(e,handle,move,finish){
   window.addEventListener('blur',drag,opts)
 }
 function tile(n){
+  n=visibleTile(n);
+  if(n===previewPane)return preview;
   if(!n.axis){
     n.node.classList.toggle('current',n===active);
     if(!n.list.childElementCount)draw(n);
@@ -700,6 +812,8 @@ function tile(n){
 function render(){
   const saved=all().map(p=>[p,p.list.scrollTop]);
   for(const [p] of saved)p.node.removeAttribute('style');
+  preview.removeAttribute('style');
+  if(!previewDocked||preview.hidden)$('#desk').append(preview);
   const panel=tile(root);
   panel.style.minWidth=minSize(root,'x')+'px';panel.style.minHeight=minSize(root,'y')+'px';
   tiles.replaceChildren(panel);
@@ -710,32 +824,40 @@ function movePane(e,p){
   if(e.button!==0||e.target===p.edit||drag)return;
   const indicator=$('#landing');
   let target=null,edge='center';
-  track(e,p.path,evt=>{
-    document.body.style.cursor='grabbing';
-    const under=document.elementFromPoint(evt.clientX,evt.clientY)?.closest('.pane');
-    target=all().find(a=>a.node===under&&a!==p);
+  function updateTarget(evt){
+    const under=document.elementFromPoint(evt.clientX,evt.clientY)?.closest('.pane,.preview');
+    target=all().concat(previewPane).find(a=>a.node===under&&a!==p);
     indicator.hidden=!target;
     if(!target)return;
     const b=target.node.getBoundingClientRect(),area=app.getBoundingClientRect();
     const x=(evt.clientX-b.left)/b.width,y=(evt.clientY-b.top)/b.height;
     const d=Math.min(x,y,1-x,1-y);
-    edge=d>.23?'center':d===x?'left':d===y?'top':d===1-x?'right':'bottom';
+    edge=d>=.25?'center':d===x?'left':d===y?'top':d===1-x?'right':'bottom';
     const w=b.width/(['left','right'].includes(edge)?2:1),h=b.height/(['top','bottom'].includes(edge)?2:1);
     Object.assign(indicator.style,{
       width:w+'px',height:h+'px',left:b.left-area.left+(edge==='right'?w:0)+'px',
       top:b.top-area.top+(edge==='bottom'?h:0)+'px'
     })
-  },(_,moved,cancel)=>{
+  }
+  track(e,p.node,evt=>{
+    p.node.classList.add('moving');
+    updateTarget(evt)
+  },(end,moved,cancel)=>{
+    p.node.classList.remove('moving');
+    if(moved&&!cancel)updateTarget(end);
     indicator.hidden=true;
     if(cancel)return;
-    if(!moved)editPath(p);
-    else if(target)dock(p,target,edge)
+    if(!moved&&!e.altKey&&p!==previewPane){
+      const dest=e.target.dataset.path;
+      if(dest)go(p,dest);else editPath(p)
+    }
+    else if(moved&&target)dock(p,target,edge)
   })
 }
 function refreshPreview(){
   if(preview.hidden)return;
-  const f=active.cursor,art=$('.visual');
-  $('.preview header span').textContent=f?f.name:'Preview';
+  const f=active.cursor,art=preview.querySelector('.visual');
+  preview.querySelector('header span').textContent=f?f.name:'Preview';
   art.replaceChildren();
   if(!f)return;
   if(f.type==='photo'||f.type==='video'){
@@ -755,17 +877,26 @@ function refreshPreview(){
 function togglePreview(){
   if(preview.hidden&&!active.cursor&&active.shown.length)select(active,active.shown[0]);
   preview.hidden=!preview.hidden;
+  if(previewDocked)render();
   if(preview.hidden)$('.visual').replaceChildren();else refreshPreview();
   typingFocus()
 }
-$('.preview header').onclick=togglePreview;
+preview.onpointerdown=e=>{if(e.altKey)movePane(e,previewPane)};
+$('.preview header').onclick=e=>{if(!e.altKey)togglePreview()};
 
 
+function archiveButton(extract){
+  const top=extract?2:5;
+  const letters=(rows,x,y)=>rows.map((row,i)=>[...row].map((c,j)=>c==='#'?`<rect x="${x+j}" y="${y+i}" width="1" height="1"/>`:'').join('')).join('');
+  const zip=letters(['### ### ###','  #  #  # #',' #   #  ###','#    #  #  ','### ### #  '],3,extract?9:7);
+  const un=extract?letters(['# # #  #','# # ## #','# # # ##','# # #  #','### #  #'],4,3):'';
+  return `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#d89342" d="M0 1h8v2h8v12H0Z"/><rect y="${top}" width="16" height="${15-top}" fill="#ffce6c"/><g fill="#242537">${un+zip}</g></svg>`
+}
 function context(p,f,x,y){
   const multiple=p.picks.size>1,folder=f?.type==='folder'&&!multiple;
   const path=f?(multiple?p.picks.size+' items':join(p.scope,f.name)):p.scope;
   const items=f?[...(folder?[['Open','Enter']]:[]),['Copy','Ctrl+C'],['Cut','Ctrl+X'],['Delete','Del'],null,['Copy Path','']]:
-    [['New Directory','Ctrl+Shift+N'],['Paste','Ctrl+V'],null,['Copy Path','']];
+    [['New Directory','Ctrl+Shift+N'],['New File','Ctrl+N'],['Paste','Ctrl+V'],null,['Copy Path','']];
   menu.replaceChildren();
   for(const pair of items){
     if(!pair){menu.append(el('hr'));continue}
@@ -778,9 +909,12 @@ function context(p,f,x,y){
     menu.append(b)
   }
   const shortcuts=el('div','tools');
-  logos.forEach((logo,i)=>{
-    const b=el('button'),label=['VS Code','Terminal','File browser'][i];
-    b.title=label+' · '+(i===1&&f&&!folder?p.scope:path);b.innerHTML=logo;
+  const tools=[['Terminal','terminal',folder?path:p.scope]];
+  if(f&&!multiple&&!folder)tools.push(['Editor','editor',path]);
+  tools.push(f?.type==='archive'&&!multiple?['Decompress','extract',path]:['Compress','compress',path]);
+  tools.forEach(([label,symbol,target])=>{
+    const b=el('button');
+    b.title=label+' · '+target;b.innerHTML=symbol==='compress'||symbol==='extract'?archiveButton(symbol==='extract'):icon(symbol,'#8fb9fa');
     b.onclick=()=>{notice(b.title);menu.hidden=true;typingFocus()};shortcuts.append(b)
   });
   menu.append(el('hr'),shortcuts);menu.hidden=false;
@@ -838,9 +972,9 @@ function commands(){
 }
 function devicesList(){
   return [
-    ['System · /','106 GB free',()=>go(active,'/')],
-    ['Archive · '+disk,'1.2 TB free',()=>go(active,disk)],
-    ['USB · POCKET','18 GB free',()=>go(active,usb)],
+    ['System · /','106 GB free',()=>go(active,'/'),'512GB'],
+    ['Archive · '+disk,'1.2 TB free',()=>go(active,disk),'2TB'],
+    ['USB · POCKET','18 GB free',()=>go(active,usb),'32GB'],
     ['Phone · Pixel 9',unlocked?'File transfer':'Locked',()=>go(active,phone)]
   ]
 }
@@ -859,8 +993,12 @@ function openPalette(term='',section=''){
       return score(a)-score(b)
     });
     const box=$('#actions');box.replaceChildren();
-    actions.forEach(([label,key],i)=>{
+    actions.forEach(([label,key,,total],i)=>{
       const b=el('button'),hint=el('small');hint.textContent=key;
+      if(total){
+        const stack=el('span','capacity'),size=el('small');
+        stack.innerHTML=icon('drive');size.textContent=total;stack.append(size);b.append(stack)
+      }
       b.append(label,hint);b.onpointermove=()=>highlight(i,false);b.onclick=()=>run(i);box.append(b)
     });
     if(!actions.length){const empty=el('div','empty');empty.textContent='No matching commands';box.append(empty)}
@@ -908,6 +1046,7 @@ document.addEventListener('keydown',e=>{
     else return;
     e.preventDefault();return
   }
+  if(mod&&lower==='n'){e.preventDefault();notice((e.shiftKey?'New Directory':'New File')+' · '+p.scope);return}
   if(e.altKey&&!mod){
     if(/^[1-4]$/.test(k))preset(+k);
     else if(lower==='d')devices();
@@ -942,6 +1081,7 @@ document.addEventListener('keydown',e=>{
   else return;
   e.preventDefault()
 });
+restoreLayout();
 render();
 </script>
 </body>

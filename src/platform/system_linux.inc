@@ -26,7 +26,7 @@ static bool text_handler(GAppInfo *app) {
     return !types || !g_strv_contains(types, "x-scheme-handler/http");
 }
 
-bool open_text_editor(const char *path, char *error, int capacity) {
+static GAppInfo *text_editor(void) {
     // Select by plain text first. Passing the URI to the default launcher would
     // ask the desktop to choose again based on the .json extension.
     g_autoptr(GAppInfo) app = g_app_info_get_default_for_type("text/plain", FALSE);
@@ -37,6 +37,11 @@ bool open_text_editor(const char *path, char *error, int capacity) {
             if (text_handler(it->data)) app = g_object_ref(it->data);
         g_list_free_full(handlers, g_object_unref);
     }
+    return g_steal_pointer(&app);
+}
+
+bool open_text_editor(const char *path, char *error, int capacity) {
+    g_autoptr(GAppInfo) app = text_editor();
     if (!app)
         return result(SDL_SetError("No text editor found. Set editor in config.json."), error, capacity);
     g_autoptr(GFile) file = g_file_new_for_path(path);
@@ -47,10 +52,15 @@ bool open_text_editor(const char *path, char *error, int capacity) {
     return result(ok, error, capacity);
 }
 
-bool native_trash(const char *path) {
+#include "app_icons_linux.inc"
+
+TrashResult native_trash(const char *path) {
     g_autoptr(GFile) file = g_file_new_for_path(path);
     g_autoptr(GError) err = NULL;
-    return g_file_trash(file, NULL, &err) || SDL_SetError("%s", err->message);
+    if (g_file_trash(file, NULL, &err)) return TRASH_DONE;
+    if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)) return TRASH_UNSUPPORTED;
+    SDL_SetError("%s", err->message);
+    return TRASH_FAILED;
 }
 
 // Look up the block device, never the mountpoint, until we know the

@@ -74,6 +74,15 @@ static bool may_remove_tree(Node n) {
     return ok || SDL_SetError("Cannot remove a filesystem root");
 }
 
+static bool make_file(Node n) {
+    wchar_t *path = path_for(n);
+    if (!path) return false;
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    bool ok = (file != INVALID_HANDLE_VALUE && CloseHandle(file)) || windows_error();
+    free(path);
+    return ok;
+}
+
 static bool make_dir(Node n, bool staging) {
     (void)staging;
     wchar_t *path = path_for(n);

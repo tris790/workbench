@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Ember</title>
+  <defs>
+    <linearGradient id="base" x1=".22" y1="0" x2=".78" y2="1">
+      <stop stop-color="#50314b"/>
+      <stop offset=".54" stop-color="#2f192e"/>
+      <stop offset="1" stop-color="#1b1127"/>
+    </linearGradient>
+    <linearGradient id="start" x2=".28" y2="1">
+      <stop stop-color="#fff6a1"/>
+      <stop offset=".58" stop-color="#ffb51c"/>
+      <stop offset="1" stop-color="#d34715"/>
+    </linearGradient>
+    <linearGradient id="middle" x1=".5" y1="0" x2=".65" y2="1">
+      <stop stop-color="#ff5945"/>
+      <stop offset=".72" stop-color="#d82357"/>
+      <stop offset="1" stop-color="#7d124a"/>
+    </linearGradient>
+    <linearGradient id="coral" x1=".94" y1="0" x2=".24" y2="1">
+      <stop stop-color="#ffdc79"/>
+      <stop offset=".6" stop-color="#ff8649"/>
+      <stop offset="1" stop-color="#ff5b44"/>
+    </linearGradient>
+    <linearGradient id="end" x1=".65" y1="0" x2=".24" y2="1">
+      <stop stop-color="#ffade4"/>
+      <stop offset=".44" stop-color="#ff739f"/>
+      <stop offset="1" stop-color="#fa345f"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="#170b1d"/>
+  <rect x="4" y="4" width="120" height="117" rx="30" fill="url(#base)"/>
+  <rect x="4.75" y="4.75" width="118.5" height="115.5" rx="29.25" fill="none" stroke="#fff" stroke-opacity=".11" stroke-width="1.5"/>
+  <path fill="url(#start)" d="M17 35H32Q37 35 38.5 40L51 90L41 94H40Q35 94 33.5 89Z"/>
+  <path fill="url(#middle)" d="M60 42H70Q75 42 76.5 47L88 90L79 94H78Q73 94 71.5 89Z"/>
+  <path fill="url(#coral)" d="M34 90Q35 94 40 94H51Q56 94 57.5 89L73.8 43.1Q72 42 69 42H59Q54 42 52 47L38.5 85Q37 90 34 90Z"/>
+  <path fill="url(#end)" d="M72 90Q73 94 78 94H88Q93 94 94.5 89L111 35H96Q91 35 89.5 40L76 84Q74.5 89 72 90Z"/>
+</svg>

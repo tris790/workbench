@@ -78,6 +78,12 @@ static bool available(Node n) {
     return errno == ENOENT || io_error();
 }
 
+static bool make_file(Node n) {
+    int fd = openat(base(n), n.name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    if (fd < 0) return io_error();
+    return close(fd) == 0 || io_error();
+}
+
 static bool make_dir(Node n, bool staging) {
     return mkdirat(base(n), n.name, staging ? 0700 : 0777) == 0 || io_error();
 }

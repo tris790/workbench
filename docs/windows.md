@@ -1,6 +1,12 @@
 # Workbench on Windows x64
 
-Extract the entire `workbench-windows-x64.zip` and launch `Workbench/workbench.exe`. Keep the DLLs and `assets` beside the executable. The archive is unsigned. The Windows build has been cross-compiled and its import tables checked on Linux. Native Windows playback, USB, phones and filesystem behavior still need testing on real hardware.
+Run `.\install.cmd` from the repository root to build and install Workbench for your Windows account. The installer uses MSYS2 UCRT64, bundles the runtime DLLs and adds Workbench to the Start menu. The Start menu and `workbench2` in a new Command Prompt or PowerShell window use this checkout’s executable. Close the app before rebuilding with `make` in UCRT64. Reinstall if you move the checkout.
+
+For a portable copy, extract the entire `workbench-windows-x64.zip` and launch `Workbench/workbench.exe`. Keep the DLLs and `assets` beside the executable. The archive is unsigned. The Windows build has been cross-compiled and its import tables checked on Linux. Native Windows playback, USB, phones and filesystem behavior still need testing on real hardware.
+
+## Network folders
+
+Press Ctrl+L, type or paste `\\server\share`, `\\server\share\folder` or a mapped drive such as `Z:`, and press Enter. Forward slashes also work. Parent navigation stops at the share or drive root. Workbench uses your Windows session’s access and requires the share name. If Windows needs credentials, connect in File Explorer first.
 
 ## Automation
 
@@ -39,6 +45,7 @@ pacman -S --needed make git zip \
   mingw-w64-ucrt-x86_64-{clang,lld,llvm-tools,pkgconf,sdl3,sdl3-ttf,ffmpeg,poppler,libarchive,librsvg}
 export PATH="$PATH:$(cygpath -u "$LOCALAPPDATA")/Programs/Blood/bin"
 blood --version
+blood pkg fetch
 make -j8
 ./build-windows/workbench.exe
 ```

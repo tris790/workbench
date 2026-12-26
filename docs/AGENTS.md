@@ -16,6 +16,8 @@ The [architecture proposal](../design/architecture.md) covers implementation cho
 - Favor Blood. Use C for native code. No C++, CMake or Wine. Build with Make, Clang and Blood. Verify on KDE Wayland.
 - Use SDL3 and SDL3_ttf for rendering and input. Keep reusable core, application logic, platform adapters, browsing, preview and UI separate.
 - Keep tests focused. Support live config reload and one script flag for controlling the same actions used by the UI.
+- Support one-command source installs for Linux and Windows. Register Workbench with its icon in the application launcher or Start menu, create settings and remove recognized legacy registrations without deleting user data.
+- Link source installs on Linux and Windows to the checkout so the terminal command and desktop launcher use the latest build without reinstalling. Keep portable archives independent.
 - Install a complete per-user config on first launch in the XDG config folder on Linux or Roaming AppData on Windows. Preserve existing files. Open it from the command palette or Ctrl+, in a text editor regardless of the JSON association.
 
 ## Performance
@@ -29,7 +31,7 @@ The [architecture proposal](../design/architecture.md) covers implementation cho
 - The [search benchmark](../design/search-bench/src/main.blood) ranks 50 results from 100,000 synthetic names in memory. It excludes disk and rendering.
 
 ## Visual design
-
+- Use [Sky — Daylight](../packaging/io.github.tris790.workbench2.svg) for the launcher. Keep the light blue backdrop behind the cat for visibility on dark panels. Refresh the KDE icon on reinstall and keep the Windows [icon](../packaging/workbench.ico) in sync with the SVG.
 - Keep the UI compact, elegant and focused on the list. Offer a consistent shared appearance and allow OS-specific adjustments.
 - At rest each pane shows one quick navigation button left of its path and densely spaced rows. Indicate focus through the path and selection colors.
 - Omit toolbar buttons for Back, Forward, Parent and Refresh. Omit split/preview buttons, overflow menus and persistent sidebars.
@@ -41,12 +43,13 @@ The [architecture proposal](../design/architecture.md) covers implementation cho
 
 ## Panes and navigation
 
-- Start with two side-by-side file panes. Support arbitrary horizontal and vertical splits, including three columns and a 2×2 grid.
+- Default to two side-by-side file panes. Restore the normal window size from the layout configuration and center it at startup where supported. Debounce resize saves and flush on exit. Restore the last split tree, ratios, focused pane and preview placement and visibility across restarts. Support arbitrary horizontal and vertical splits, including three columns and a 2×2 grid.
 - Allow resizing, docking, swapping, balancing and closing panes. Keep each pane's directory, history, filter, selection and scroll position independent.
-- Drag a divider to resize or double-click to balance. Drag a path to another pane's center to swap or to an edge to dock.
-- Click the full path to edit it. Support select all, copy, cut, paste, selection, Ctrl+Arrow word movement, Enter to navigate and Escape to cancel.
-- Open a compact popup from each pane's button or Alt+P. Show configurable Places and live Devices with icons, usage bars and free space when available. Navigate only the invoking pane.
-- Support parent, back, forward, home and refresh. Keep temporary search locations out of navigation history.
+- Drag a divider to resize or double-click to balance. Drag a path or Alt-drag anywhere in a file pane or the preview without changing the selection.
+- Lightly highlight the drop zone while dragging. Drop on another pane's center to swap or an edge to dock. Escape cancels.
+- Highlight the hovered folder name in the path and show the same hand cursor as the quick navigation button. Click a name to navigate there, or click a slash or empty space to edit the full path. Support select all, copy, cut, paste, selection, Ctrl+Arrow word movement, Enter to navigate and Escape to cancel.
+- Open a compact popup from each pane's button or Alt+P. Show configurable Places and live Devices with total capacity centered beneath each device icon, usage bars and free space when available. Navigate only the invoking pane.
+- Accept Windows UNC shares and mapped drives directly in the path bar without discovery. Support parent, back, forward, home and refresh. Keep temporary search locations out of navigation history.
 - Use a searchable command palette for configuration, advanced options, layout, columns, sorting, navigation, drives and devices.
 
 ## Fuzzy search
@@ -65,16 +68,17 @@ The [architecture proposal](../design/architecture.md) covers implementation cho
 - Follow the [menu reference](reference/context-menu.png). Keep menus small, align shortcuts on the right, use thin separators and an icon row.
 - Resolve the exact click target before considering selection. Offer relevant actions for a file, folder, multiple items or the current directory.
 - Padding, the side strip beside every row and space below the list always target the current folder, even when every row is occupied.
-- Offer New Directory, Paste, Copy Path and current-folder shortcuts in empty space. Never target the neighboring file there.
+- Offer New Directory (Ctrl+Shift+N), New File (Ctrl+N), Paste, Copy Path and current-folder shortcuts in empty space. Never target the neighboring file there.
 - For entries, include Copy, Cut, Delete and Copy Path as appropriate. Folders can also offer Open.
+- Default local menu icons to Terminal, Editor for a single file, and exactly one archive action. Show Decompress for a single archive and Compress otherwise. Use gold 16px folder icons labeled ZIP and stacked UN/ZIP. Use installed terminal and editor icons with generic fallbacks. Never bundle third-party app icons.
 - Read custom icon paths, executable paths, arguments and applicable targets from user configuration. Launch apps such as VS Code only on request.
-- Support range selection, individual toggles, select all and bulk copy, cut, paste, move and delete across large nested trees.
-- Keep jobs cancellable and report progress and failures. Avoid silent overwrites, copying a folder into itself and recursively following symlinks.
-- Verify cross-device copies before removing sources. Prefer trash where available, confirm permanent deletion and test only on disposable fixtures.
+- Support range selection, individual toggles, select all and bulk copy, cut, paste, move and delete across large nested trees. Drag files between panes and to or from other apps on Linux, Windows and macOS.
+- Keep jobs cancellable and report failures. After two seconds show the running action and a progress bar. Animate it when the total is unknown. Avoid silent overwrites, copying a folder into itself and recursively following symlinks.
+- Verify cross-device copies before removing sources. Prefer trash. On Linux, immediately delete without confirmation when GIO reports trash is unsupported. Confirm explicit permanent deletion (Shift+Delete). Test only on disposable fixtures.
 
 ## Previews and storage
 
-- Start with preview hidden. Toggle it without losing the layout. Follow the focused selection and keep navigation responsive while decoding.
+- Start with preview hidden. Allow docking and swapping in both directions. Keep its position when hidden. Follow the focused selection and keep navigation responsive while decoding.
 - Zoom a focused image around the pointer from 1% to 2000% with the wheel. Drag to pan and double-click to fit.
 - Support images, playable video and broad previews including audio, text, code, PDFs, folders and archives. Provide a useful fallback for unknown files.
 - Support multiple drives, USB keys and phones simultaneously. Handle connection, disconnection, locked devices and permission changes.

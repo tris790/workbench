@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Lilac</title>
+  <defs>
+    <linearGradient id="fur" x1=".35" y1="0" x2=".55" y2=".9">
+      <stop stop-color="#474770"/>
+      <stop offset=".67" stop-color="#20213e"/>
+      <stop offset="1" stop-color="#10132b"/>
+    </linearGradient>
+    <linearGradient id="folder" x1=".45" y1="0" x2=".55" y2="1">
+      <stop stop-color="#e3ceff"/>
+      <stop offset=".48" stop-color="#b299ff"/>
+      <stop offset="1" stop-color="#8364f5"/>
+    </linearGradient>
+    <linearGradient id="paw" x2="0" y2="1">
+      <stop stop-color="#3e4066"/>
+      <stop offset="1" stop-color="#161a35"/>
+    </linearGradient>
+  </defs>
+  <path fill="#684acd" d="M7 93V46Q7 35 18 35H34C43 35 43 51 52 51H109Q121 51 121 63V93Z"/>
+  <path fill="url(#fur)" d="M20 74Q15 55 22 38L23 14Q23 5 31 9L49 20Q64 16 79 20L97 9Q105 5 105 14L106 38Q113 55 108 74Z"/>
+  <path fill="#ff9fa8" d="M30 32L30 18L42 25ZM98 32L98 18L86 25Z"/>
+  <g fill="#ffdf8d">
+    <ellipse cx="45" cy="45" rx="10" ry="11"/>
+    <ellipse cx="83" cy="45" rx="10" ry="11"/>
+  </g>
+  <g fill="#14142f">
+    <ellipse cx="47" cy="45" rx="4" ry="7"/>
+    <ellipse cx="81" cy="45" rx="4" ry="7"/>
+  </g>
+  <path fill="#ffacaa" d="M60 53Q58 50 62 50H66Q70 50 68 53L66 55Q64 57 62 55Z"/>
+  <path fill="#553ab6" d="M5 72Q4 62 14 62H44C54 62 52 71 62 71H114Q124 71 123 81L119 104Q117 118 103 118H25Q11 118 9 104Z"/>
+  <path fill="url(#folder)" d="M5 70Q4 60 14 60H44C54 60 52 69 62 69H114Q124 69 123 79L119 101Q117 115 103 115H25Q11 115 9 101Z"/>
+  <path fill="#f7edff" d="M5 70Q4 60 14 60H44C54 60 52 69 62 69H114Q124 69 123 79Q122 71 114 71H62C52 71 54 62 44 62H14Q6 62 5 70Z"/>
+  <g fill="#412481" opacity=".4">
+    <rect x="22" y="59" width="22" height="24" rx="11"/>
+    <rect x="80" y="68" width="22" height="24" rx="11"/>
+  </g>
+  <g fill="url(#paw)">
+    <rect x="22" y="55" width="22" height="25" rx="11"/>
+    <rect x="80" y="64" width="22" height="25" rx="11"/>
+  </g>
+</svg>

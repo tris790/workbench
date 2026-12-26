@@ -60,3 +60,15 @@ test "temporary scopes stop at the drive root" {
     assert search_scope("/one/two", "~/foo", "/home") == ("/home", "foo")
     assert parent("//nas/share/folder") == "//nas/share"
 }
+
+test "Windows network paths resolve from any pane and stop at the share" {
+    for input in [r"\\nas\Team Files", "//nas/Team Files/", r"\\?\UNC\nas\Team Files\reports\.."] {
+        let share = resolve("C:/local",normalize(input,true),"C:/home",false)
+        assert share=="//nas/Team Files"
+        assert parent(share)==share
+        assert resolve(share,"../reports","C:/home",false)=="//nas/Team Files/reports"
+    }
+    assert normalize("Z:",true)=="Z:/"
+    assert normalize(r"Z:\reports",true)=="Z:/reports"
+    assert normalize("Z:",false)=="Z:"
+}

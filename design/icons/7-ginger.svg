@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Ginger</title>
+  <defs>
+    <linearGradient id="fur" x1=".4" y1="0" x2=".5" y2=".86">
+      <stop stop-color="#ffd77d"/>
+      <stop offset=".6" stop-color="#ffab48"/>
+      <stop offset="1" stop-color="#f57d2e"/>
+    </linearGradient>
+    <linearGradient id="cover" x1=".28" y1="0" x2=".58" y2="1">
+      <stop stop-color="#8ce7ff"/>
+      <stop offset=".43" stop-color="#40adff"/>
+      <stop offset="1" stop-color="#3464eb"/>
+    </linearGradient>
+    <linearGradient id="paws" x2="0" y2="1">
+      <stop stop-color="#fffdf3"/>
+      <stop offset="1" stop-color="#ffe2b8"/>
+    </linearGradient>
+  </defs>
+  <path fill="#2155be" d="M7 95V47Q7 35 19 35H36C44 35 45 51 54 51H109Q121 51 121 63V95Z"/>
+  <path fill="url(#fur)" stroke="#f08a33" stroke-width="1.5" d="M19 76Q14 56 21 39L23 15Q24 5 32 10L48 21Q64 17 80 21L96 10Q104 5 105 15L107 39Q114 56 109 76Z"/>
+  <path fill="#ed7762" d="M30 32L31 18L42 26ZM98 32L97 18L86 26Z"/>
+  <path fill="#d56227" d="M59 19Q64 18 69 19Q68 33 64 33Q60 33 59 19ZM47 21L54 20Q55 30 52 30T47 21ZM81 21L74 20Q73 30 76 30T81 21Z"/>
+  <path fill="#fff1d9" d="M36 73Q36 56 51 53C58 52 58 42 64 42S70 52 77 53Q92 56 92 73Z"/>
+  <g fill="#342338">
+    <ellipse cx="44" cy="45" rx="7" ry="9"/>
+    <ellipse cx="84" cy="45" rx="7" ry="9"/>
+  </g>
+  <g fill="#fff">
+    <circle cx="46" cy="42" r="2.6"/>
+    <circle cx="86" cy="42" r="2.6"/>
+  </g>
+  <path fill="#a64133" d="M59 53Q57 50 61 50H67Q71 50 69 53L66 56Q64 58 62 56Z"/>
+  <path fill="none" stroke="#853429" stroke-width="2.4" stroke-linecap="round" d="M57 58Q60 62 64 57Q68 62 71 58"/>
+  <path fill="#1e3ebe" d="M5 72Q4 62 14 62H44C54 62 52 71 62 71H114Q124 71 123 81L119 104Q117 118 103 118H25Q11 118 9 104Z"/>
+  <path fill="url(#cover)" d="M5 70Q4 60 14 60H44C54 60 52 69 62 69H114Q124 69 123 79L119 101Q117 115 103 115H25Q11 115 9 101Z"/>
+  <path fill="#c6faff" d="M5 70Q4 60 14 60H44C54 60 52 69 62 69H114Q124 69 123 79Q122 71 114 71H62C52 71 54 62 44 62H14Q6 62 5 70Z"/>
+  <g fill="#124396" opacity=".44">
+    <rect x="21" y="60" width="24" height="24" rx="11"/>
+    <rect x="82" y="69" width="24" height="24" rx="11"/>
+  </g>
+  <g fill="url(#paws)">
+    <rect x="21" y="55" width="24" height="25" rx="11"/>
+    <rect x="82" y="64" width="24" height="25" rx="11"/>
+  </g>
+  <path fill="none" stroke="#eab48f" stroke-width="2" stroke-linecap="round" d="M29 79V74M37 79V74M90 88V83M98 88V83"/>
+</svg>

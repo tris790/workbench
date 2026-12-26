@@ -1,0 +1,166 @@
+namespace workbench
+
+// Children precede their split. No window coordinates, paths or untrusted
+// child indices are needed to rebuild the tree.
+@derive(std.Json)
+priv struct SavedTile {
+    kind: str
+    value: u64
+}
+
+@derive(std.Json)
+priv struct SavedLayout {
+    version: u64
+    preset: u64
+    defaultPreview: bool
+    defaultWidth: i32
+    preview: bool
+    width: i32
+    focus: u64
+    windowWidth: i32 = 1120
+    windowHeight: i32 = 720
+    nodes: Vec<SavedTile> = []
+}
+
+priv fn save_tile(a: App, at: u64, ids: Vec<u64>, mut nodes: Vec<SavedTile>) {
+    let t=a.tiles[at]
+    if t.axis==0 {
+        if t.pane==PREVIEW_ID { nodes.push(SavedTile {kind:"preview",value:0}) }
+        else { nodes.push(SavedTile {kind:"pane",value:where_is(ids,t.pane)}) }
+        return
+    }
+    save_tile(a,t.first,ids,mut nodes)
+    save_tile(a,t.second,ids,mut nodes)
+    nodes.push(SavedTile {kind:if t.axis==1 {"x"} else {"y"},value:t.ratio.to_u64()})
+}
+
+priv fn encode_layout(a: App) -> str {
+    // Compact gaps left by closed panes without changing the swap order.
+    let ids=a.order.clone()
+    ids.sort()
+    let saved=SavedLayout {
+        version:1,preset:a.settings.layout,defaultPreview:a.settings.preview,
+        defaultWidth:a.settings.preview_width,preview:a.preview,width:a.preview_width,
+        windowWidth:a.window_width,windowHeight:a.window_height,
+        focus:where_is(ids,a.focus),
+    }
+    save_tile(a,a.root,ids,mut saved.nodes)
+    std.json.encode(saved)
+}
+
+priv fn decode_layout(mut a: App, source: str) -> u64 {
+    let .Ok(saved)=try std.json.decode<SavedLayout>(source) else { return 0 }
+    if saved.version!=1 { return 0 }
+    if valid_window_size(saved.windowWidth,saved.windowHeight) {
+        a.window_width=saved.windowWidth
+        a.window_height=saved.windowHeight
+    }
+    if saved.preset!=a.settings.layout || saved.nodes.len()>65 ||
+        saved.width<0 || saved.width>10000 { return 0 }
+    let tiles:Vec<Tile>=[]
+    let stack:Vec<u64>=[]
+    let ids:Vec<u64>=[]
+    let docked=false
+    for node in saved.nodes {
+        let i=tiles.len()
+        if node.kind=="pane" {
+            if node.value>=32 || ids.contains(node.value) { return 0 }
+            ids.push(node.value)
+            tiles.push(Tile {pane:node.value})
+        } else if node.kind=="preview" {
+            if docked { return 0 }
+            docked=true
+            tiles.push(Tile {pane:PREVIEW_ID})
+        } else if node.kind is "x" | "y" {
+            if node.value==0 || node.value>=1000 { return 0 }
+            let second=stack.pop() ?? { return 0 }
+            let first=stack.pop() ?? { return 0 }
+            tiles.push(Tile {axis:if node.kind=="x" {1} else {2},first,second,ratio:node.value.to_i32()})
+        } else { return 0 }
+        stack.push(i)
+    }
+    if stack.len()!=1 || saved.focus>=ids.len() { return 0 }
+    for id in ids { if id>=ids.len() { return 0 } }
+    a.tiles=move tiles
+    a.root=stack[0]
+    a.focus=saved.focus
+    a.preview_docked=docked
+    if saved.defaultPreview==a.settings.preview { a.preview=saved.preview }
+    if saved.defaultWidth==a.settings.preview_width { a.preview_width=saved.width }
+    ids.len()
+}
+
+priv fn restore_layout(mut a: App) needs { Native } {
+    let count=decode_layout(mut a,get("layout"))
+    if a.window_width!=1120 || a.window_height!=720 {
+        let _=Native.send("window-size","${a.window_width} ${a.window_height}")
+    }
+    if count==0 { return }
+    let path=a.panes[0].cwd.clone()
+    while a.panes.len()<count { let _=add_pane(mut a,path) }
+    if get("start")!="" { a.focus=0 }
+    layout(mut a)
+}
+
+priv fn valid_window_size(w: i32,h: i32) -> bool {
+    w>=380 && h>=200 && w<=16384 && h<=16384
+}
+
+priv fn remember_window(mut a: App,w: i32,h: i32,now: u64) {
+    if !a.was_loaded || !valid_window_size(w,h) || (w==a.window_width && h==a.window_height) { return }
+    a.window_width=w
+    a.window_height=h
+    a.layout_pending=true
+    a.next_save=now+400
+}
+
+priv fn persist_layout(mut a: App,now: u64) needs { Native } {
+    if !a.was_loaded { return }
+    if a.running && (a.drag!="" || now<a.next_save || (!a.layout_pending && a.saved_focus==a.focus)) { return }
+    a.next_save=now+400
+    a.layout_pending=false
+    a.saved_focus=a.focus
+    let data=encode_layout(a)
+    if data!=a.saved_layout && Native.send("layout",data) { a.saved_layout=move data }
+}
+
+test "layout restores pane order, focus, split ratios and a hidden preview after closing panes" {
+    let a=App {home:"/",windows:false,focus:4,order:[4,0],preview_docked:true,preview_width:340}
+    a.tiles=[Tile {pane:4},Tile {axis:-1},Tile {pane:0},Tile {pane:PREVIEW_ID},
+        Tile {axis:2,first:3,second:2,ratio:620}, Tile {axis:1,first:0,second:4,ratio:380}]
+    a.root=5
+    a.was_loaded=true
+    remember_window(mut a,900,650,100)
+    remember_window(mut a,950,640,300)
+    remember_window(mut a,0,0,350)
+    assert a.layout_pending && a.next_save==700
+    let data=encode_layout(a)
+    let b=App {home:"/",windows:false}
+    assert decode_layout(mut b,data)==2
+    assert b.window_width==950 && b.window_height==640
+    assert b.focus==1 && b.preview_docked && !b.preview && b.preview_width==340
+    b.panes=[Pane {id:0,cwd:"/",path:"/"},Pane {id:1,cwd:"/",path:"/"}]
+    let root=b.root
+    place(mut b,root,rect(0,0,1001,501))
+    assert b.order[0]==1 && b.panes[1].box.w==380 && b.panes[0].box.h==501
+    assert encode_layout(b)==data
+    b.order.clear()
+    b.preview=true
+    place(mut b,root,rect(0,0,1001,501))
+    assert b.preview_box.h==310 && b.preview_box.x==381
+}
+
+test "reject incomplete or duplicate layout nodes without replacing the live tree" {
+    let a=App {home:"/",windows:false,tiles:[Tile {pane:0}]}
+    let leaf=SavedTile {kind:"pane",value:0}
+    let branch=SavedTile {kind:"x",value:500}
+    let state=SavedLayout {version:1,preset:2,defaultPreview:false,defaultWidth:0,
+        preview:true,width:300,focus:0,nodes:[leaf.clone(),branch.clone()]}
+    assert decode_layout(mut a,std.json.encode(state))==0
+    state.nodes=[leaf.clone(),leaf.clone(),branch]
+    assert decode_layout(mut a,std.json.encode(state))==0
+    state.nodes=[leaf]
+    state.preset=3
+    assert decode_layout(mut a,std.json.encode(state))==0
+    assert !a.preview && a.tiles.len()==1 && a.tiles[0].pane==0
+}

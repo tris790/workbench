@@ -190,6 +190,8 @@ static bool report_bytes(uint64_t bytes) {
     return !stopped();
 }
 
+#include "archives.inc"
+
 static bool run_item(Job *job, Directory *folder, const char *path) {
     Node from = {NULL, path}, to = {NULL, job->destination};
     const char *leaf = filename(path);
@@ -203,15 +205,28 @@ static bool run_item(Job *job, Directory *folder, const char *path) {
         return true;
     }
     switch (job->op) {
+    case OP_DECOMPRESS:
+    case OP_COMPRESS:
+        break;
     case OP_COPY:
     case OP_MOVE:
         return paste(from, folder, job->op == OP_MOVE);
-    case OP_TRASH:
-        return native_trash(path);
+    case OP_TRASH: {
+        TrashResult result = native_trash(path);
+        if (result == TRASH_FAILED) return false;
+        if (result == TRASH_DONE) {
+            state.files++;
+            return true;
+        }
+        SDL_snprintf(state.message, sizeof(state.message), "Deleting %s", leaf);
+    }
+        // fall through
     case OP_DELETE:
         return may_remove_tree(from) && visit(from, (Node){0}, ERASE, 0);
     case OP_RENAME:
         return rename_exclusive(from, to) == MOVED;
+    case OP_NEW_FILE:
+        return make_file(to);
     case OP_MKDIR:
         return make_dir(to, false);
     }
@@ -225,14 +240,21 @@ static void free_job(Job *job) {
     free(job);
 }
 
+static const char *const verbs[] = {"Copying", "Moving", "Trashing", "Deleting", "Renaming",
+                                    "Creating", "Creating", "Compressing", "Decompressing"};
+
 static int SDLCALL process(void *payload) {
     Job *job = payload;
     Directory folder;
     bool paste_job = job->op == OP_COPY || job->op == OP_MOVE;
-    const char *verbs[] = {"Copying", "Moving", "Trashing", "Deleting", "Renaming", "Creating"};
     int failures = 0;
     bool local_target = paste_job && !remote(job->destination);
-    if (local_target && !open_dir((Node){NULL, job->destination}, &folder, true)) {
+    if (job->op == OP_COMPRESS || job->op == OP_DECOMPRESS) {
+        if (!archive_job(job) && !state.cancelled) {
+            SDL_strlcpy(state.error, SDL_GetError(), sizeof state.error);
+            failures++;
+        }
+    } else if (local_target && !open_dir((Node){NULL, job->destination}, &folder, true)) {
         SDL_snprintf(state.error, sizeof(state.error), "%s: %s", job->destination, SDL_GetError());
         failures++;
     } else {
@@ -244,15 +266,17 @@ static int SDLCALL process(void *payload) {
                 break;
             }
             SDL_snprintf(state.message, sizeof(state.message), "%s %s", verbs[job->op], filename(path));
+            if (i == 0) publish();
             if (!run_item(job, &folder, path)) {
                 if (state.cancelled) break;
                 size_t n = strlen(state.error);
                 SDL_snprintf(state.error + n, sizeof(state.error) - n, "%s%s: %s", n ? "\n" : "",
                              filename(path), SDL_GetError());
                 failures++;
-            } else if (!paste_job && job->op != OP_DELETE) {
+            } else if (!paste_job && job->op != OP_DELETE && job->op != OP_TRASH) {
                 state.files++;
             }
+            state.completed++;
         }
         if (local_target) close_dir(&folder);
     }
@@ -270,14 +294,14 @@ static int SDLCALL process(void *payload) {
 static bool start(Operation op, const char **sources, int count, const char *destination, void *ctx,
                   const char *(*next)(void *), void (*release)(void *)) {
     if (jobs_progress().busy) return SDL_SetError("Another operation is running");
-    if (op < OP_COPY || op > OP_MKDIR) return SDL_SetError("Invalid operation");
+    if (op < OP_COPY || op > OP_DECOMPRESS) return SDL_SetError("Invalid operation");
     if (op != OP_DELETE && op != OP_TRASH && (!destination || !*destination))
         return SDL_SetError("Missing destination");
-    if (op == OP_MKDIR) {
+    if (op == OP_MKDIR || op == OP_NEW_FILE) {
         sources = &destination;
         count = 1;
     }
-    if ((!sources && !next) || count < 1 || (op == OP_RENAME && count != 1))
+    if ((!sources && !next) || count < 1 || ((op == OP_RENAME || op == OP_DECOMPRESS) && count != 1))
         return SDL_SetError("Invalid selection");
 
     // One packed immutable snapshot even for very large selections.
@@ -308,7 +332,8 @@ static bool start(Operation op, const char **sources, int count, const char *des
     }
     jobs_shutdown();
     SDL_SetAtomicInt(&stop, 0);
-    state = (Progress){.busy = true, .message = "Starting…"};
+    state = (Progress){.busy = true, .total = count};
+    SDL_strlcpy(state.message, verbs[op], sizeof state.message);
     publish();
     worker = SDL_CreateThread(process, "file-job", job);
     if (worker) return true;
@@ -325,6 +350,6 @@ bool jobs_start(Operation op, const char **sources, int count, const char *desti
 
 bool jobs_start_stream(Operation op, void *ctx, const char *(*next)(void *), void (*release)(void *),
                        int count, const char *destination) {
-    if (!next || op == OP_MKDIR) return SDL_SetError("Invalid streamed operation");
+    if (!next || op == OP_MKDIR || op == OP_NEW_FILE) return SDL_SetError("Invalid streamed operation");
     return start(op, NULL, count, destination, ctx, next, release);
 }

@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+*{box-sizing:border-box}body{margin:0;font-family:var(--font-sans,system-ui)}h3{font-size:15px;margin:8px 0 10px}section{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:16px}figure{margin:0;text-align:center;min-width:0}div{background:#242638;padding:16px 0;border-radius:var(--radius,8px);display:grid;justify-items:center;gap:16px}svg{display:block}figcaption{font:600 13px var(--font-mono,monospace);margin-top:7px}small{font-weight:400;color:var(--muted-foreground);float:right;font-size:12px}
+</style></head><body>
+<script>
+const gold='#ffca70',blue='#8fc2ff',mint='#72dfc1',lilac='#b59bff',ink='#242638',white='#edf4ff';
+const path=(d,c,w=1.5)=>'<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="round"/>';
+const shape=(d,c)=>'<path d="'+d+'" fill="'+c+'"/>';
+const rect=(x,y,w,h,c,r=0)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+c+'"/>';
+function designs(open){
+ const back='M.5 4Q.5 2 2.5 2H6L8 4H13.5Q15.5 4 15.5 6V12.5Q15.5 14.5 13.5 14.5H2.5Q.5 14.5 .5 12.5Z';
+ const front='M.5 6H15.5V12.5Q15.5 14.5 13.5 14.5H2.5Q.5 14.5 .5 12.5Z';
+ const folder=(a,b)=>shape(back,a)+shape(front,b);
+ function zip(x,y,c,glint){
+  let split=open?5:0;
+  let track=open?shape('M-4 0H4L1 5H-1Z',c)+shape('M-2.5 0H2.5L0 3.8Z',glint):'';
+  for(let i=split;i<10;i++)track+=rect(i%2?-1.5:-.5,i,2,1,c);
+  return '<g transform="translate('+x+' '+y+')">'+track+rect(-2,split,4,4,c,1)+rect(-.8,split+1,1.6,1.8,glint,.3)+'</g>';
+ }
+ const classic=folder('#cf8739','#ffcf61')+zip(10,4,ink,'#fff2c5');
+ const blueFolder=folder('#4776ce',blue)+(open?shape('M5 6H13L9 12Z',ink)+path('M5 6L9 12L13 6',white,1.3):rect(8,5,2,9,ink))+
+ Array.from({length:open?2:8},(_,i)=>rect(i%2?8:9,13-i,1,1,white)).join('')+
+ rect(7,open?10:5,4,4,ink,1)+rect(8,open?11:6,2,2,white,.5);
+ const line=path('M13 4.5H14Q15 4.5 15 6V12Q15 14 13 14H3Q1 14 1 12V4Q1 2 3 2H6L8 4.5',open?mint:gold,1.4)+zip(10,4,open?mint:gold,ink);
+ const wide=folder('#c28231','#ffdb7a')+ (open?shape('M2 6H14L10 11H6Z',ink)+shape('M4 6H12L8 10Z','#fff7e2'):rect(6.5,6,3,8,ink))+
+ Array.from({length:open?3:8},(_,i)=>rect(7+i%2,13-i,1,1,'#f0a03e')).join('')+
+ rect(5.5,open?10:5,5,4,ink,1)+rect(7,open?11:6,2,2,'#fff7e2',.5);
+ const slant=shape(back,'#7057bb')+rect(2,5,12,7,'#e1d9ff',1)+shape('M.5 13.5L2 7.5Q2.2 6.5 3.5 6.5H15Q16 6.5 15.7 8L14.5 13Q14 14.5 12.5 14.5H1Z','#b69afa')+
+ '<g transform="translate(1 0) skewX(-9)">'+zip(10,5,ink,'#eeeaff')+'</g>';
+ return [classic,blueFolder,line,wide,slant]
+}
+for(const out of [false,true]){
+ const title=out?'Unzip':'Zip';
+ document.body.insertAdjacentHTML('beforeend','<h3>'+title+'<small>48 px &nbsp; / &nbsp; 16 px</small></h3><section>'+designs(out).map((art,i)=>{
+ const id=title[0]+(i+1);
+ const icon=size=>'<svg width="'+size+'" height="'+size+'" viewBox="0 0 16 16" aria-label="'+id+'">'+art+'</svg>';
+ return '<figure><div>'+icon(48)+icon(16)+'</div><figcaption>'+id+'</figcaption></figure>'
+ }).join('')+'</section>')
+}
+</script></body></html>

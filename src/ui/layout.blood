@@ -1,5 +1,8 @@
 namespace workbench
 
+// The preview participates in splits but never in file navigation or selection.
+priv const PREVIEW_ID: u64 = std.u64.MAX
+
 @derive(Copy)
 priv struct Tile {
     pane: u64 = 0
@@ -15,9 +18,20 @@ priv fn place(mut a: App, index: u64, box: Rect) {
     a.tiles[index].box = box
     let t = a.tiles[index]
     if t.axis == 0 {
+        if t.pane==PREVIEW_ID { a.preview_box=box;return }
         a.panes[t.pane].box = box
         a.order.push(t.pane)
         return
+    }
+    // Keep the split and its ratio while the preview is hidden.
+    if !a.preview && a.preview_docked {
+        let first=a.tiles[t.first]
+        let second=a.tiles[t.second]
+        if first.pane==PREVIEW_ID || second.pane==PREVIEW_ID {
+            a.tiles[index].line=Rect {}
+            place(mut a,if first.pane==PREVIEW_ID { t.second } else { t.first },box)
+            return
+        }
     }
     let span = if t.axis == 1 { box.w } else { box.h }
     let at = std.num.max(0, (span-1)*t.ratio/1000)
@@ -32,10 +46,13 @@ priv fn place(mut a: App, index: u64, box: Rect) {
     }
 }
 
+priv fn preview_sidebar(a: App) -> bool { a.preview && !a.preview_docked }
+
 priv fn layout(mut a: App) needs { Native } {
+    a.layout_pending=true
     let w = Native.width()
     let h = Native.height()
-    let side = if !a.preview { 0 } else if a.preview_width>0 { std.num.clamp(a.preview_width,150,std.num.max(150,w-170)) } else if w < 525 { w*68/100 } else { std.num.min(480,w*32/100) }
+    let side = if !preview_sidebar(a) { 0 } else if a.preview_width>0 { std.num.clamp(a.preview_width,150,std.num.max(150,w-170)) } else if w < 525 { w*68/100 } else { std.num.min(480,w*32/100) }
     a.preview_box = rect(w-side,0,side,h)
     a.order.clear()
     let root = a.root
@@ -69,6 +86,7 @@ priv fn preset(mut a: App, n: u64) needs { Native } {
         if !list.contains(i) { list.push(i) }
     }
     if !list.slice(0,n).contains(a.focus) { list.swap(0,where_is(list,a.focus)) }
+    a.preview_docked=false
     a.tiles.clear()
     for i in 0..n { a.tiles.push(Tile {pane: list[i]}) }
     if n == 2 { a.tiles.push(Tile {axis: 1, first: 0, second: 1}) }
@@ -124,9 +142,22 @@ priv fn attach(mut a: App, id: u64, to: u64, edge: str) {
     }
 }
 
-priv fn arrange(mut a: App, to: u64, edge: str) needs { Native } {
-    let id = a.focus
-    if to == id || !a.order.contains(to) { return }
+priv fn panel_visible(a: App,id: u64) -> bool {
+    if id==PREVIEW_ID { a.preview } else { a.order.contains(id) }
+}
+
+priv fn arrange(mut a: App, id: u64, to: u64, edge: str) needs { Native } {
+    if to==id || !panel_visible(a,id) || !panel_visible(a,to) { return }
+    if preview_sidebar(a) && (id==PREVIEW_ID || to==PREVIEW_ID) {
+        // Convert the sidebar to a normal split only on the first preview drop.
+        let files=a.root
+        let preview=slot(mut a,Tile {pane:PREVIEW_ID})
+        let width=std.num.max(1,Native.width()-1)
+        let ratio=std.num.clamp(((width-a.preview_box.w)*1000+width-1)/width,100,900)
+        let root=slot(mut a,Tile {axis:1,first:files,second:preview,ratio})
+        a.root=root
+        a.preview_docked=true
+    }
     if edge == "center" {
         let i = tile_for(a,id)
         let j = tile_for(a,to)
@@ -159,10 +190,43 @@ priv fn divider(t: Tile) -> Rect {
     rect(t.line.x,t.line.y-4,t.line.w,9)
 }
 
+// Compare distances as fractions of the pane so corners work on wide and tall panes.
+priv fn dock_edge(r: Rect, x: i32, y: i32) -> str {
+    let dx=std.num.min(x-r.x,r.x+r.w-x)
+    let dy=std.num.min(y-r.y,r.y+r.h-y)
+    if dx*4>=r.w && dy*4>=r.h { return "center" }
+    if dx*r.h<=dy*r.w { return if x<r.x+r.w/2 { "left" } else { "right" } }
+    if y<r.y+r.h/2 { "top" } else { "bottom" }
+}
+
 priv fn dock_box(r: Rect, edge: str) -> Rect {
     if edge == "left" { return rect(r.x,r.y,r.w/2,r.h) }
     if edge == "right" { return rect(r.x+r.w/2,r.y,r.w/2,r.h) }
     if edge == "top" { return rect(r.x,r.y,r.w,r.h/2) }
     if edge == "bottom" { return rect(r.x,r.y+r.h/2,r.w,r.h/2) }
     r
+}
+
+test "pane drops swap in the center and dock along the nearest relative edge" {
+    let r=rect(100,50,800,200)
+    assert dock_edge(r,500,150)=="center"
+    assert dock_edge(r,110,150)=="left"
+    assert dock_edge(r,890,150)=="right"
+    assert dock_edge(r,180,55)=="top"
+    assert dock_edge(r,820,245)=="bottom"
+}
+
+test "hidden preview frees its space and restores the same split when shown" {
+    let a=App {home:"/",windows:false,preview_docked:true}
+    a.panes.push(Pane {id:0,cwd:"/",path:"/"})
+    a.tiles=[Tile {pane:0},Tile {pane:PREVIEW_ID},Tile {axis:2,first:1,second:0,ratio:300}]
+    let box=rect(20,50,400,501)
+    place(mut a,2,box)
+    assert a.panes[0].box.h==501 && a.tiles[2].line.w==0
+    a.preview=true
+    a.order.clear()
+    place(mut a,2,box)
+    assert a.order.len()==1 && a.order[0]==0
+    assert a.preview_box.y==50 && a.preview_box.h==150
+    assert a.panes[0].box.y==201 && a.panes[0].box.h==350
 }

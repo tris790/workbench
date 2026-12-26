@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include <stdatomic.h>
+#include "platform/drag.h"
 #include "platform/jobs.h"
 #include <string.h>
 
@@ -256,6 +257,13 @@ static const char *next_source(void *ctx) {
 static Sources *clipboard, *args_source;
 static bool cut, running;
 static char message[1536];
+static Uint64 progress_after;
+static int percent;
+
+int32_t host_progress(void) {
+    // -2 hides short jobs, -1 animates when no useful fraction is known.
+    return (running || text_worker) && SDL_GetTicks() > progress_after ? percent : -2;
+}
 static atomic_int text_ready, cancel_text;
 static char *text;
 
@@ -321,8 +329,20 @@ static bool copy_paths(Listing *l, const char *target) {
 }
 
 static bool act(Listing *l, SLICE(op), const char *destination) {
+    if (IS(op, "drag-out")) {
+        if (l->path && SDL_strncmp(l->path, "mtp:/", 5) == 0)
+            return SDL_SetError("Copy phone files to a local folder before dragging to another app");
+        Sources *src = snapshot(&l->selection, l->path);
+        if (!src)
+            return false;
+        bool ok = drag_start(src->selection.count, src, next_source);
+        release_sources(src);
+        return ok;
+    }
     if (running || text_worker)
         return SDL_SetError("Another operation is running");
+    if (IS(op, "receive"))
+        return running = drop_copy(destination);
     if (IS(op, "copy-path"))
         return copy_paths(l, destination);
     if (IS(op, "copy") || IS(op, "cut")) {
@@ -334,9 +354,13 @@ static bool act(Listing *l, SLICE(op), const char *destination) {
         cut = IS(op, "cut");
         return true;
     }
+    if (IS(op, "new-file"))
+        return running = jobs_start(OP_NEW_FILE, NULL, 0, destination);
     if (IS(op, "mkdir"))
         return running = jobs_start(OP_MKDIR, NULL, 0, destination);
 
+    if (IS(op, "compress") && !l->selection.count)
+        return running = jobs_start(OP_COMPRESS, &destination, 1, destination);
     Operation operation;
     Sources *src;
     if (IS(op, "paste")) {
@@ -345,7 +369,13 @@ static bool act(Listing *l, SLICE(op), const char *destination) {
         operation = cut ? OP_MOVE : OP_COPY;
         src = snapshot(&clipboard->selection, clipboard->directory);
     } else {
-        if (IS(op, "rename"))
+        if (IS(op, "transfer"))
+            operation = OP_COPY;
+        else if (IS(op, "compress"))
+            operation = OP_COMPRESS;
+        else if (IS(op, "decompress"))
+            operation = OP_DECOMPRESS;
+        else if (IS(op, "rename"))
             operation = OP_RENAME;
         else if (IS(op, "trash"))
             operation = OP_TRASH;
@@ -372,12 +402,16 @@ bool host_act(uint64_t id, SLICE(op), SLICE(target)) {
     if (id >= PANES)
         return false;
     char *dest = copy_str(target, target_len);
+    bool idle = !running && !text_worker;
     bool ok = dest && act(&listings[id], op, op_len, dest);
     SDL_free(dest);
     if (!ok)
         SDL_strlcpy(message, SDL_GetError(), sizeof message);
-    else if (running)
-        SDL_strlcpy(message, "Starting…", sizeof message);
+    else if (idle && (running || text_worker)) {
+        progress_after = SDL_GetTicks() + 2000;
+        percent = -1;
+        if (running) SDL_strlcpy(message, "Starting…", sizeof message);
+    }
     return ok;
 }
 
@@ -396,8 +430,13 @@ int32_t host_task(void) {
         return 0;
     Progress p = jobs_progress();
     if (p.busy) {
-        SDL_snprintf(message, sizeof message, "%llu items · %.1f MiB · %s", (unsigned long long)p.files,
-                     (double)p.bytes / 1048576.0, p.message);
+        if (p.total > 1) {
+            percent = (int)(100LL * p.completed / p.total);
+            SDL_snprintf(message, sizeof message, "%d/%d · %s", p.completed, p.total, p.message);
+        } else {
+            SDL_snprintf(message, sizeof message, "%llu items · %.1f MiB · %s",
+                         (unsigned long long)p.files, (double)p.bytes / 1048576.0, p.message);
+        }
         return 1;
     }
     running = false;

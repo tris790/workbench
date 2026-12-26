@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Fold</title>
+  <defs>
+    <linearGradient id="base" x1=".22" y1="0" x2=".78" y2="1">
+      <stop stop-color="#3b4163"/>
+      <stop offset=".54" stop-color="#1d213b"/>
+      <stop offset="1" stop-color="#101126"/>
+    </linearGradient>
+    <linearGradient id="start" x2=".28" y2="1">
+      <stop stop-color="#83ffef"/>
+      <stop offset=".58" stop-color="#1dc6cc"/>
+      <stop offset="1" stop-color="#0853a5"/>
+    </linearGradient>
+    <linearGradient id="middle" x1=".5" y1="0" x2=".65" y2="1">
+      <stop stop-color="#4676f7"/>
+      <stop offset=".72" stop-color="#4651c0"/>
+      <stop offset="1" stop-color="#282072"/>
+    </linearGradient>
+    <linearGradient id="blue" x1=".94" y1="0" x2=".24" y2="1">
+      <stop stop-color="#a3f9ff"/>
+      <stop offset=".6" stop-color="#52c6ff"/>
+      <stop offset="1" stop-color="#4487ff"/>
+    </linearGradient>
+    <linearGradient id="end" x1=".65" y1="0" x2=".24" y2="1">
+      <stop stop-color="#d7c8ff"/>
+      <stop offset=".44" stop-color="#a295ff"/>
+      <stop offset="1" stop-color="#7766ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="#090d21"/>
+  <rect x="4" y="4" width="120" height="117" rx="30" fill="url(#base)"/>
+  <rect x="4.75" y="4.75" width="118.5" height="115.5" rx="29.25" fill="none" stroke="#fff" stroke-opacity=".11" stroke-width="1.5"/>
+  <path fill="url(#start)" d="M17 35H32Q37 35 38.5 40L51 90L41 94H40Q35 94 33.5 89Z"/>
+  <path fill="url(#middle)" d="M55 42H70Q75 42 76.5 47L88 90L79 94H78Q73 94 71.5 89Z"/>
+  <path fill="url(#blue)" d="M34 90Q35 94 40 94H51Q56 94 57.5 89L73.8 43.1Q72 42 69 42H59Q54 42 52 47L38.5 85Q37 90 34 90Z"/>
+  <path fill="url(#end)" d="M72 90Q73 94 78 94H88Q93 94 94.5 89L111 35H96Q91 35 89.5 40L76 84Q74.5 89 72 90Z"/>
+</svg>

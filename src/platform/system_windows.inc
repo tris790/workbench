@@ -49,6 +49,57 @@ static bool check_hr(HRESULT hr, const char *action) {
     return SUCCEEDED(hr) || SDL_SetError("%s (0x%08lx)", action, (unsigned long)hr);
 }
 
+bool open_terminal(const char *path, char *error, int capacity) {
+    return launch("wt.exe", (const char *[]){"-d", path}, 2, error, capacity);
+}
+
+// Windows Terminal's execution alias need not contain any icon resources.
+// Ask the shell for the packaged app first, then try the executable.
+SDL_Surface *application_icon(bool terminal, const char *editor, char **file) {
+    (void)file;
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    SHFILEINFOW info = {0};
+    if (terminal) {
+        PIDLIST_ABSOLUTE pidl = NULL;
+        if (SUCCEEDED(SHParseDisplayName(
+                L"shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", NULL, &pidl, 0, NULL))) {
+            SHGetFileInfoW((LPCWSTR)pidl, 0, &info, sizeof info, SHGFI_PIDL | SHGFI_ICON | SHGFI_SMALLICON);
+            CoTaskMemFree(pidl);
+        }
+    }
+    if (!info.hIcon) {
+        wchar_t *exe = native_path(terminal ? "wt.exe" : *editor ? editor : "notepad.exe");
+        wchar_t path[32768];
+        DWORD n = exe ? SearchPathW(NULL, exe, L".exe", SDL_arraysize(path), path, NULL) : 0;
+        if (n && n < SDL_arraysize(path))
+            SHGetFileInfoW(path, 0, &info, sizeof info, SHGFI_ICON | SHGFI_SMALLICON);
+        free(exe);
+    }
+    SDL_Surface *surface = NULL;
+    if (info.hIcon) {
+        BITMAPINFO bitmap = {.bmiHeader = {.biSize = sizeof(BITMAPINFOHEADER), .biWidth = 16,
+            .biHeight = -16, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB}};
+        HDC dc = CreateCompatibleDC(NULL);
+        void *pixels = NULL;
+        HBITMAP dib = dc ? CreateDIBSection(dc, &bitmap, DIB_RGB_COLORS, &pixels, NULL, 0) : NULL;
+        if (dib) {
+            HGDIOBJ old = SelectObject(dc, dib);
+            memset(pixels, 0, 16 * 16 * 4);
+            if (DrawIconEx(dc, 0, 0, info.hIcon, 16, 16, 0, NULL, DI_NORMAL)) {
+                GdiFlush();
+                surface = SDL_CreateSurface(16, 16, SDL_PIXELFORMAT_BGRA32);
+                if (surface) memcpy(surface->pixels, pixels, 16 * 16 * 4);
+            }
+            SelectObject(dc, old);
+            DeleteObject(dib);
+        }
+        if (dc) DeleteDC(dc);
+        DestroyIcon(info.hIcon);
+    }
+    if (SUCCEEDED(init)) CoUninitialize();
+    return surface;
+}
+
 bool open_text_editor(const char *path, char *error, int capacity) {
     if (!path || !*path) return result(SDL_SetError("Missing file to edit"), error, capacity);
     // Resolve the trusted system executable independently of PATH and file associations.
@@ -86,9 +137,9 @@ bool open_default(const char *path, char *error, int capacity) {
     return result(ok, error, capacity);
 }
 
-bool native_trash(const char *path) {
+TrashResult native_trash(const char *path) {
     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    if (!check_hr(init, "Cannot access Recycle Bin")) return false;
+    if (!check_hr(init, "Cannot access Recycle Bin")) return TRASH_FAILED;
     wchar_t *name = native_path(path);
     IShellItem *item = NULL;
     IFileOperation *op = NULL;
@@ -114,7 +165,10 @@ bool native_trash(const char *path) {
     if (item) IShellItem_Release(item);
     free(name);
     CoUninitialize();
-    return check_hr(hr, "Recycle Bin unavailable") && (!aborted || SDL_SetError("Recycling cancelled"));
+    if (!check_hr(hr, "Recycle Bin unavailable")) return TRASH_FAILED;
+    if (!aborted) return TRASH_DONE;
+    SDL_SetError("Recycling cancelled");
+    return TRASH_FAILED;
 }
 
 // External SSDs often report DRIVE_FIXED. Ask the device for its bus

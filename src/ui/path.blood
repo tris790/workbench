@@ -1,0 +1,112 @@
+namespace workbench
+
+priv fn path_box(b: Rect) -> Rect {
+    let button=places_button(b)
+    let left=button.x+button.w+9
+    rect(left,b.y,b.x+b.w-left-10,BAR_HEIGHT)
+}
+
+// Keep the current folder visible when the prefix has to end in "…/".
+@derive(Copy)
+priv struct PathLayout {
+    leaf: u64
+    prefix_w: i32
+    name_x: i32
+    name_w: i32
+}
+
+@derive(Copy, Eq)
+priv struct PathLink {
+    x: i32
+    w: i32
+    end: u64
+}
+
+priv fn path_layout(path: str, space: i32, measure: (view str,i32) -> i32) -> PathLayout {
+    let leaf = if (try path.rfind("/")) is .Ok(i) { i+1 } else { 0 }
+    let name = measure(path[leaf..path.len()],1)
+    let prefix = measure(path[0..leaf],0)
+    if prefix+name<=space { return PathLayout {leaf,prefix_w:prefix,name_x:prefix,name_w:name} }
+    let cell = measure("/",0)
+    let room = std.num.max(0,space-name)/cell*cell
+    let name_x = if room>=2*cell { room } else { 0 }
+    let name_w = if name<=space { name } else { std.num.max(0,space/cell-1)*cell }
+    PathLayout {leaf,prefix_w:std.num.max(0,name_x-2*cell),name_x,name_w}
+}
+
+// Only the visible names are links. Their byte offsets refer to the full path.
+priv fn path_part(path: str, space: i32, x: i32, measure: (view str,i32) -> i32) -> Option<PathLink> {
+    if x<0 || x>=space { return .None }
+    let bar = path_layout(path,space,measure)
+    let current = x>=bar.name_x
+    let left = if current { bar.name_x } else { 0 }
+    let limit = if current { left+bar.name_w } else { bar.prefix_w }
+    if x>=limit { return .None }
+    let start = if current { bar.leaf } else { 0 }
+    let style = if current { 1 } else { 0 }
+    let slash = measure("/",0)
+    while left<limit {
+        let end = path.find_from("/",start) ?? path.len()
+        let right = left+measure(path[start..end],style)
+        if x<right {
+            // A double-width glyph may be replaced by the ellipsis one cell early.
+            if right>limit {
+                right = left
+                let i = start
+                while i<end && right<limit {
+                    let next = i+std.text.decode_char(path,i).len
+                    let width = measure(path[i..next],style)
+                    if right+width>limit { break }
+                    right+=width
+                    i=next
+                }
+                if x>=right { return .None }
+            }
+            return .Some(PathLink {x:left,w:right-left,end})
+        }
+        left = right+slash
+        if x<left { return .None }
+        start = end+1
+    }
+    .None
+}
+
+priv fn path_target(p: Pane, x: i32) -> Option<PathLink> needs { Native } {
+    let field = path_box(p.box)
+    path_part(p.path,field.w,x-field.x) { s,style => Native.measure(s,style) }
+}
+
+priv fn click_path(mut a: App) needs { Native } {
+    let id = a.drag_source
+    let .Some(link) = path_target(a.panes[id],a.origin_x) else { action(mut a,"path");return }
+    let path = a.panes[id].path
+    // Drive letters and device schemes include the slash. A UNC root includes its share.
+    let dest = path[0..std.num.max(link.end,root_of(path).len())].clone()
+    navigate(mut a.panes[id],dest,true,a.settings.hidden)
+}
+
+test "path names own their visible cells, leaving slashes and empty space editable" {
+    let path = "/home/nsa/Music"
+    let gaps: Vec<i32> = [0,9,50,59,90,99,150,230]
+    for x in gaps {
+        assert path_part(path,240,x,{ s,_ => s.len().to_i32()*10 }).is_none()
+    }
+    for link in [PathLink {x:10,w:40,end:5},PathLink {x:60,w:30,end:9},PathLink {x:100,w:50,end:15}] {
+        for x in [link.x,link.x+link.w-1] {
+            assert path_part(path,240,x,{ s,_ => s.len().to_i32()*10 })==.Some(link)
+        }
+    }
+}
+
+test "abbreviated paths skip the ellipsis and keep full UTF-8 targets" {
+    let path = "/café/long folder/Music"
+    // The displayed path is "/caf…/Music".
+    let part = path_part(path,110,35) { s,_ => s.char_count().to_i32()*10 }
+    assert part==.Some(PathLink {x:10,w:30,end:"/café".len()})
+    let gaps: Vec<i32> = [40,55,110]
+    for x in gaps {
+        assert path_part(path,110,x,{ s,_ => s.char_count().to_i32()*10 }).is_none()
+    }
+    let last = path_part(path,110,60) { s,_ => s.char_count().to_i32()*10 }
+    assert last==.Some(PathLink {x:60,w:50,end:path.len()})
+}

@@ -1,15 +1,18 @@
 #include "preview.h"
+#include "platform/system.h"
 #include "internal.h"
 #include "ui/draw.h"
 #include <math.h>
 #include <libavutil/log.h>
 
 enum { THUMBNAILS = 512 };
+typedef enum { FILE_ICON, EDITOR_ICON, TERMINAL_ICON } IconKind;
 typedef struct {
     char *path;
     SDL_AtomicU32 generation;
     Uint64 last_use;
     Uint32 hash;
+    IconKind kind;
     bool pending;
     SDL_Surface *ready;
     SDL_Texture *texture;
@@ -94,12 +97,24 @@ static int SDLCALL load_icons(void *unused) {
             SDL_WaitCondition(work.changed, work.lock);
         }
         if (work.stopping) { SDL_UnlockMutex(work.lock); return 0; }
+        IconKind kind = slot->kind;
         slot->pending = false;
         PreviewRequest request = {.path = SDL_strdup(slot->path), .thumbnail = true,
             .generation = &slot->generation, .id = SDL_GetAtomicU32(&slot->generation)};
         SDL_UnlockMutex(work.lock);
         if (!request.path) continue;
-        PreviewContent icon = preview_decode(&request);
+        PreviewContent icon = {0};
+        if (kind == FILE_ICON) {
+            icon = preview_decode(&request);
+        } else {
+            char *file = NULL;
+            icon.bitmap = application_icon(kind == TERMINAL_ICON, request.path, &file);
+            if (file) {
+                SDL_free(request.path);
+                request.path = file;
+                icon = preview_decode(&request);
+            }
+        }
         SDL_free(request.path);
         SDL_LockMutex(work.lock);
         if (!obsolete(&request) && icon.bitmap) {
@@ -190,19 +205,20 @@ void preview_shutdown(void) {
     SDL_zero(view);
 }
 
-SDL_Texture *preview_thumbnail(const char *path) {
-    if (!path || !*path || !work.icons) return NULL;
+static SDL_Texture *cached_icon(IconKind kind, const char *path) {
+    if (!path || !work.icons) return NULL;
     Uint32 hash = SDL_murmur3_32(path, SDL_strlen(path), 0);
     SDL_LockMutex(work.lock);
     Thumbnail *slot = &work.cache[0];
     for (size_t i = 0; i < THUMBNAILS; ++i) {
         Thumbnail *t = &work.cache[i];
-        if (!t->path || (t->hash == hash && SDL_strcmp(t->path, path) == 0)) { slot = t; break; }
+        if (!t->path || (t->kind == kind && t->hash == hash && SDL_strcmp(t->path, path) == 0)) { slot = t; break; }
         if (t->last_use < slot->last_use) slot = t;
     }
-    if (!slot->path || SDL_strcmp(slot->path, path) != 0) {
+    if (!slot->path || slot->kind != kind || SDL_strcmp(slot->path, path) != 0) {
         invalidate(slot);
         slot->path = SDL_strdup(path);
+        slot->kind = kind;
         slot->hash = hash;
         slot->pending = slot->path != NULL;
         SDL_BroadcastCondition(work.changed);
@@ -210,6 +226,14 @@ SDL_Texture *preview_thumbnail(const char *path) {
     slot->last_use = ++work.access;
     SDL_UnlockMutex(work.lock);
     return slot->texture;
+}
+
+SDL_Texture *preview_thumbnail(const char *path) {
+    return path && *path ? cached_icon(FILE_ICON, path) : NULL;
+}
+
+SDL_Texture *preview_app_icon(bool terminal, const char *editor) {
+    return cached_icon(terminal ? TERMINAL_ICON : EDITOR_ICON, editor ? editor : "");
 }
 
 static bool upload_icons(void) {

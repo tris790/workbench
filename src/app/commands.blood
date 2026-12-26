@@ -30,6 +30,7 @@ priv fn register(mut a: App) {
     command(mut a,"next","Next pane","Tab")
     command(mut a,"previous","Previous pane","Shift+Tab")
     command(mut a,"mkdir","New directory","Ctrl+Shift+N")
+    command(mut a,"new-file","New file","Ctrl+N")
     command(mut a,"rename","Rename","F2")
     command(mut a,"copy","Copy","Ctrl+C")
     command(mut a,"cut","Cut","Ctrl+X")
@@ -100,7 +101,10 @@ priv fn device_choice(index: i32, places: bool) -> Choice needs { Native } {
     if places {
         item.icon=fetch("device-kind",0,index)
         item.usage=Native.disk_usage(index)
-        if item.usage>=0 { item.hint="${fetch("device-free",0,index)} free" }
+        if item.usage>=0 {
+            item.capacity=fetch("device-total",0,index).replace(".0 "," ").replace(" ","")
+            item.hint="${fetch("device-free",0,index)} free"
+        }
         if path.len()==3 && path.ends_with(":/") && !item.label.ends_with(path[0..2]) { item.label.push(" (${path[0..2]})") }
     }
     item
@@ -137,7 +141,7 @@ priv fn choices(mut a: App) needs { Native } {
         a.place_count = a.choices.len()
     } else if menu {
         let actions: Vec<str> = if target == "current" {
-            if remote { ["paste","-","copy-path"] } else { ["mkdir","paste","-","copy-path"] }
+            if remote { ["paste","-","copy-path"] } else { ["mkdir","new-file","paste","-","copy-path"] }
         } else if remote {
             if target == "folder" { ["open","copy-path"] } else { ["copy","copy-path"] }
         } else if target == "multiple" { ["copy","cut","trash","-","copy-path"] }
@@ -151,7 +155,7 @@ priv fn choices(mut a: App) needs { Native } {
         }
     } else if a.mode == "palette" {
         for c in a.commands {
-            if remote && (c.cmd is "cut" | "trash" | "rename" | "delete" | "mkdir") { continue }
+            if remote && (c.cmd is "cut" | "trash" | "rename" | "delete" | "mkdir" | "new-file") { continue }
             let item = c.clone()
             if item.cmd == "density" { item.hint = "${a.settings.row} px" }
             if item.cmd == "column size" { item.hint = enabled(a.settings.size) }
@@ -163,10 +167,16 @@ priv fn choices(mut a: App) needs { Native } {
             items.push(move item)
         }
     }
-    if menu {
-        items.push(Choice {label:"Split right",cmd:"split right",tool:"Split"})
-        items.push(Choice {label:"Toggle preview",cmd:"preview",tool:"Eye"})
-        items.push(Choice {label:"Search commands",cmd:"palette",tool:"Search"})
+    if menu && !remote {
+        items.push(Choice {label:"Terminal",cmd:"terminal",tool:"Terminal"})
+        if target == "file" {
+            items.push(Choice {label:"Editor",cmd:"edit-file",tool:"Editor",icon:a.settings.editor.clone()})
+        }
+        if target == "file" && fetch("archive",p,a.panes[p].pos.index) == "yes" {
+            items.push(Choice {label:"Decompress",cmd:"decompress",tool:"Extract"})
+        } else {
+            items.push(Choice {label:"Compress",cmd:"compress",tool:"Compress"})
+        }
     }
     if !menu {
         for i in 0..Native.devices().to_u64() {
@@ -224,8 +234,14 @@ priv fn split_command(line: str) -> (str, str) {
 }
 
 priv fn normalize(path: str, windows: bool) -> str {
-    if windows { return path.replace("\\","/") }
-    path.clone()
+    if !windows { return path.clone() }
+    if path.len()==2 && path.byte(1)==':' {
+        let c=path.byte(0)
+        if (c>='A' && c<='Z') || (c>='a' && c<='z') { return "$path/" }
+    }
+    let clean=path.replace("\\","/")
+    if clean.starts_with("//?/UNC/") { return "//${clean[8..clean.len()]}" }
+    clean
 }
 
 priv fn reject(mut a: App, error: str) needs { Native } {
@@ -235,7 +251,12 @@ priv fn reject(mut a: App, error: str) needs { Native } {
 
 priv fn browse_to(mut a: App, dest: str) needs { Native } {
     if dest == "" || dest.contains("\0") { reject(mut a,"Enter a path"); return }
-    let path = resolve(a.panes[a.focus].cwd,normalize(dest,a.windows),a.home,false)
+    let input = normalize(dest,a.windows)
+    if a.windows && input.starts_with("//") && (root_of(input)=="/" || root_of(input).ends_with("/")) {
+        reject(mut a,r"Enter a network path including the share, such as \\server\share")
+        return
+    }
+    let path = resolve(a.panes[a.focus].cwd,input,a.home,false)
     navigate(mut a.panes[a.focus],path,true,a.settings.hidden)
 }
 
@@ -253,7 +274,7 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
         return
     }
     let target = folder.clone()
-    if op == "mkdir" || op == "rename" {
+    if op is "mkdir" | "new-file" | "rename" {
         if op == "rename" && n != 1 { reject(mut a,"Select one item to rename");return }
         if name == "" {
             let value = if op == "rename" { a.panes[id].pos.name.clone() } else { "" }
@@ -266,7 +287,7 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
         }
         target = join(folder,name)
     }
-    if n==1 && op!="paste" && op!="mkdir" && Native.single(id)!=a.panes[id].pos.index {
+    if n==1 && !(op is "paste" | "mkdir" | "new-file") && Native.single(id)!=a.panes[id].pos.index {
         reject(mut a,"Selection changed · select the item again")
         return
     }
@@ -381,7 +402,19 @@ priv fn action(mut a: App, line: str) needs { Native } {
         a.panes[id].pos.anchor = 0
         pick(mut a.panes[id],count-1,true,false,0)
     } else if cmd == "clear" || cmd == "all" { pick(mut a.panes[id],-1,false,false,row) }
-    else if cmd is "copy" | "cut" | "copy-path" | "paste" | "mkdir" | "rename" | "trash" | "delete" {
+    else if cmd == "terminal" || cmd == "edit-file" {
+        let target = target_type(a.panes[id])
+        if a.panes[id].path.starts_with("mtp:/") || (cmd == "edit-file" && target != "file") {
+            reject(mut a,"Action unavailable here")
+            return
+        }
+        let path = if cmd == "terminal" && target != "folder" { a.panes[id].path.clone() } else { current(a.panes[id]) }
+        if cmd == "edit-file" && a.settings.editor != "" {
+            let _ = Native.send("arg",path)
+            let _ = Native.send("launch",a.settings.editor)
+        } else { let _ = Native.send(cmd,path) }
+    }
+    else if cmd is "compress" | "decompress" | "copy" | "cut" | "copy-path" | "paste" | "mkdir" | "new-file" | "rename" | "trash" | "delete" {
         do_file(mut a,cmd,arg)
     } else if cmd == "cancel" { let _ = Native.send("cancel","") }
     else if cmd == "config" {
@@ -404,7 +437,7 @@ priv fn action(mut a: App, line: str) needs { Native } {
         let (target,edge) = split_command(arg)
         let pos = std.num.parse_u64(target) ?? 0
         let to = if pos>0 && pos<=n { a.order[pos-1] } else { next }
-        arrange(mut a,to,if cmd=="swap" { "center" } else { edge.clone() })
+        arrange(mut a,id,to,if cmd=="swap" { "center" } else { edge.clone() })
     } else if cmd == "close" {
         if n > 1 { detach(mut a,id); a.focus=next; layout(mut a) }
     } else if cmd == "balance" {

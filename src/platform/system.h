@@ -13,6 +13,9 @@ typedef struct {
 int devices(Device *out, int max_count);
 bool launch(const char *executable, const char **args, int count, char *error, int capacity);
 bool open_default(const char *path, char *error, int capacity);
+// Worker returns either an owned surface or an SDL-allocated path for the image decoder.
+struct SDL_Surface *application_icon(bool terminal, const char *editor, char **file);
+bool open_terminal(const char *path, char *error, int capacity);
 bool open_text_editor(const char *path, char *error, int capacity);
 
 typedef bool (*MtpEmit)(void *ctx, const char *name, bool directory, uint64_t size, int64_t modified);

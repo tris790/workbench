@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Wave</title>
+  <defs>
+    <linearGradient id="pearl" x1=".3" y1="0" x2=".6" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".55" stop-color="#eff5ff"/>
+      <stop offset="1" stop-color="#d1e1ff"/>
+    </linearGradient>
+    <linearGradient id="first" x1=".45" y1="0" x2=".6" y2=".9">
+      <stop stop-color="#26dbed"/>
+      <stop offset=".55" stop-color="#00a8e7"/>
+      <stop offset="1" stop-color="#2449b5"/>
+    </linearGradient>
+    <linearGradient id="crest" x1=".6" y1="0" x2=".36" y2="1">
+      <stop stop-color="#19c2fc"/>
+      <stop offset=".56" stop-color="#168bff"/>
+      <stop offset="1" stop-color="#1d5bf6"/>
+    </linearGradient>
+    <linearGradient id="trough" x1=".46" y1=".05" x2=".6" y2=".9">
+      <stop stop-color="#2856ea"/>
+      <stop offset=".86" stop-color="#2021b4"/>
+      <stop offset="1" stop-color="#211784"/>
+    </linearGradient>
+    <linearGradient id="last" x1=".92" y1=".02" x2=".1" y2="1">
+      <stop stop-color="#ab56ff"/>
+      <stop offset=".6" stop-color="#6943ff"/>
+      <stop offset="1" stop-color="#3f42f3"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="33" fill="#a5b7e6"/>
+  <rect x="4.5" y="4.5" width="119" height="116" rx="32.5" fill="url(#pearl)"/>
+  <rect x="6" y="6" width="116" height="113" rx="31" stroke="#fff" stroke-opacity=".75" stroke-width="2" fill="none"/>
+  <path fill="url(#first)" d="M17 45C15 33 32 29 35 42L43 76L35 93Q29 90 26 79Z"/>
+  <path fill="url(#trough)" d="M59 43C63 36 72 37 75 49L82 78L71 93Q65 89 63 79L57 55Z"/>
+  <path fill="url(#crest)" d="M29 87C35 93 39 81 42 73L53 47C56 40 61 37 68 40C64 40 64 47 65 52L68 62L58 83C52 97 37 100 29 87Z"/>
+  <path fill="url(#last)" d="M66 87C72 95 76 85 80 75C85 61 90 44 93 34C97 22 114 27 111 39C106 57 100 76 94 87C88 99 72 99 66 87Z"/>
+</svg>

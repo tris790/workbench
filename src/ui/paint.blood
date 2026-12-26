@@ -41,33 +41,33 @@ priv fn paint_edit(e: Edit, box: Rect, composition: str, placeholder: str) needs
     Native.clip(Rect {})
 }
 
-priv fn paint_bar(a: App,p: Pane) needs { Native } {
+priv fn bar_highlight(b: Rect, pressed: bool) needs { Native } {
+    let bg:u32 = if pressed { 0x344668 } else { 0x353d57 }
+    fill(b.x+2,b.y+3,b.w-4,b.h-7,bg)
+    fill(b.x+3,b.y+2,b.w-6,b.h-5,bg)
+}
+
+priv fn paint_bar(a: App,p: Pane,hit: Hover) needs { Native } {
     let b = p.box
     let active = p.id == a.focus
     let editing = active && a.mode=="path"
     fill(b.x,b.y,b.w,BAR_HEIGHT,if active { 0x272c40 } else { 0x232534 })
-    fill(b.x,b.y+BAR_HEIGHT-1,b.w,1,if editing { 0x92b9ff } else if active { 0x526486 } else { 0x303243 })
+    let moving = a.drag_source==p.id && a.drag=="dock"
+    fill(b.x,b.y+BAR_HEIGHT-1,b.w,1,if editing || moving { 0x92b9ff } else if active { 0x526486 } else { 0x303243 })
     paint_places_button(a,p)
     let field = path_box(b)
     if field.w==0 { return }
     if editing { paint_edit(a.edit,field,a.composition,"");return }
-    let name = leaf(p.path)
-    let prefix = p.path[0..p.path.len()-name.len()].clone()
-    let end = Native.measure(name,1)
-    let space = field.w
-    let width = Native.measure(prefix,0)
+    if hit.pane==p.id.to_i32() && hit.link is .Some(link) {
+        bar_highlight(rect(field.x+link.x-4,b.y,link.w+8,BAR_HEIGHT),a.drag=="path")
+    }
+    let bar = path_layout(p.path,field.w) { s,style => Native.measure(s,style) }
     let center = b.y+BAR_HEIGHT/2
     let tint:u32 = if active { 0xb2c8ea } else { 0xa8b1cb }
-    if width+end>space {
-        // Preserve the separator before the current directory when abbreviating a path.
-        let slash = Native.measure("/",0)
-        width = std.num.max(0,space-end)/slash*slash
-        if width>=2*slash {
-            text(prefix,field.x,center,width-slash,tint)
-            text("/",field.x+width-slash,center,slash,tint)
-        } else { width=0 }
-    } else { text(prefix,field.x,center,width,tint) }
-    Native.text(name,field.x+width,center,space-width,1,if active { 0x92b9ff } else { 0xd7dcee })
+    let slash = if bar.prefix_w<bar.name_x { Native.measure("/",0) } else { 0 }
+    Native.text(p.path[0..bar.leaf],field.x,center,bar.name_x-slash,0,tint)
+    if slash>0 { text("/",field.x+bar.name_x-slash,center,slash,tint) }
+    Native.text(p.path[bar.leaf..p.path.len()],field.x+bar.name_x,center,field.w-bar.name_x,1,if active { 0x92b9ff } else { 0xd7dcee })
 }
 
 priv fn thumb(p: Pane,row: i32) -> Rect needs { Native } {
@@ -79,12 +79,12 @@ priv fn thumb(p: Pane,row: i32) -> Rect needs { Native } {
     rect(r.x+r.w+5,r.y+y,4,length)
 }
 
-priv fn paint_pane(a: App,p: Pane) needs { Native } {
+priv fn paint_pane(a: App,p: Pane,hit: Hover) needs { Native } {
     let b = p.box
     if b.w<20 || b.h<BAR_HEIGHT { return }
     let active = p.id==a.focus
     let row = a.settings.row
-    paint_bar(a,p)
+    paint_bar(a,p,hit)
     let area = list_box(p)
     let n = Native.count(p.id)
     let start = std.num.max(0,p.pos.offset/row)
@@ -99,7 +99,7 @@ priv fn paint_pane(a: App,p: Pane) needs { Native } {
         let i = start
         while i < upto {
             let r = rect(area.x,area.y+i*row-p.pos.offset,area.w,row)
-            let hover = a.mode=="" && inside(r,a.mouse.x,a.mouse.y)
+            let hover = a.mode=="" && a.drag!="dock" && !file_drag(a) && inside(r,a.mouse.x,a.mouse.y)
             Native.row(p.id,i,r,if hover { flags+2 } else { flags })
             i+=1
         }
@@ -175,6 +175,7 @@ priv fn paint_overlay(mut a: App) needs { Native } {
         }
     } else if !menu {
         let msg = if a.mode=="delete" { "Permanently delete ${Native.picks(a.focus)} selected?" }
+            else if a.mode=="new-file" { "New file" }
             else if a.mode=="mkdir" { "New directory" } else { "Rename" }
         text(msg,x+12,y+21,w-24,if a.mode=="delete" { 0xffa6a4 } else { 0x92b9ff })
         if a.mode=="delete" { text("Enter to delete · Esc to cancel",x+12,y+51,w-24,0xd9ddef) }
@@ -217,18 +218,28 @@ priv fn paint_overlay(mut a: App) needs { Native } {
 }
 
 priv fn paint(mut a: App) needs { Native } {
+    // A path can change under a stationary pointer, including when editing starts.
+    let hit=Hover {}
+    if (a.drag is "" | "path") && (a.mode is "" | "path") {
+        hit=hover(a,a.mouse)
+        Native.cursor(hit.cursor)
+    }
     Native.begin()
     for t in a.tiles {
         if t.axis>0 { Native.fill(t.line,if inside(divider(t),a.mouse.x,a.mouse.y) {0x92b9ff} else {0x383b4e}) }
     }
-    for id in a.order { paint_pane(a,a.panes[id]) }
-    if a.preview {
+    for id in a.order { paint_pane(a,a.panes[id],hit) }
+    if a.preview && a.preview_box.w>=20 && a.preview_box.h>=BAR_HEIGHT {
         let r=a.preview_box
+        Native.clip(r)
         Native.fill(r,0x1d1e2a)
         let center = r.y+BAR_HEIGHT/2
         fill(r.x,r.y,r.w,BAR_HEIGHT,if a.preview_focus {0x272c40} else {0x232534})
-        fill(r.x,r.y,1,r.h,if a.drag=="preview-size" || (a.mouse.x-r.x).abs()<=4 {0x92b9ff} else {0x383b4e})
-        fill(r.x,r.y+BAR_HEIGHT-1,r.w,1,if a.preview_focus {0x526486} else {0x303243})
+        if preview_sidebar(a) {
+            fill(r.x,r.y,1,r.h,if a.drag=="preview-size" || (a.mouse.x-r.x).abs()<=4 {0x92b9ff} else {0x383b4e})
+        }
+        let moving=a.drag=="dock" && a.drag_source==PREVIEW_ID
+        fill(r.x,r.y+BAR_HEIGHT-1,r.w,1,if moving {0x92b9ff} else if a.preview_focus {0x526486} else {0x303243})
         let right=r.x+r.w-32
         if get("status")=="image" {
             let pct=(Native.preview("scale",0.0,0,0)*100.0).round().to_i32()
@@ -239,14 +250,50 @@ priv fn paint(mut a: App) needs { Native } {
         text(a.panes[a.focus].pos.name,r.x+11,center,right-r.x-11,0xd7dcee)
         text("×",r.x+r.w-20,center,15,0xa8b1cb)
         if a.panes[a.focus].path.starts_with("mtp:/") {
-            text("Copy locally to preview",r.x+20,r.h/2,r.w-39,0x959eb8)
+            text("Copy locally to preview",r.x+20,r.y+r.h/2,r.w-39,0x959eb8)
         } else { Native.visual(rect(r.x+1,r.y+BAR_HEIGHT,r.w-1,r.h-BAR_HEIGHT)) }
+        Native.clip(Rect {})
     }
-    if a.drop!="" { Native.fill(dock_box(a.panes[a.to].box,a.drop),0x447cabff) }
+    if a.drop!="" && panel_visible(a,a.to) {
+        let target=if a.to==PREVIEW_ID { a.preview_box } else { a.panes[a.to].box }
+        let b=if a.drop=="copy" { target } else { dock_box(target,a.drop) }
+        Native.fill(b,0x2b7cabff)
+        let line:u32=0xa18fb4ff
+        fill(b.x,b.y,b.w,1,line)
+        fill(b.x,b.y+b.h-1,b.w,1,line)
+        fill(b.x,b.y,1,b.h,line)
+        fill(b.x+b.w-1,b.y,1,b.h,line)
+    }
+    if a.drag=="files" {
+        let label="Copy · ${Native.picks(a.drag_source)}"
+        let width=Native.measure(label,0)+20
+        let x=std.num.min(a.mouse.x+14,Native.width()-width-4)
+        let y=std.num.min(a.mouse.y+16,Native.height()-32)
+        Native.panel(rect(x,y,width,28))
+        text(label,x+10,y+14,width-20,0xd7dcee)
+    }
     if a.mode=="places" { paint_places(mut a) }
     else if a.mode!="" && a.mode!="path" { paint_overlay(mut a) }
-    if a.notice!="" || a.working {
-        let msg=if a.working { "${get("progress")}    Ctrl+. to cancel" } else { a.notice.clone() }
+    let progress=Native.progress()
+    if progress>=-1 {
+        let w=std.num.min(640,Native.width()-24)
+        let x=(Native.width()-w)/2
+        let y=Native.height()-if a.panes[a.focus].query.text=="" { 84 } else { 84+BAR_HEIGHT }
+        Native.panel(rect(x,y,w,72))
+        text(get("progress"),x+13,y+17,w-26,0xd9ddef)
+        let track=w-26
+        fill(x+13,y+34,track,5,0x414862)
+        if progress>=0 {
+            fill(x+13,y+34,track*progress/100,5,0x71b7ff)
+            text("$progress%",x+13,y+54,60,0x91caff)
+        } else {
+            let phase=(Native.now()%2000).to_i32()
+            let offset=(track-track/4)*(1000-(phase-1000).abs())/1000
+            fill(x+13+offset,y+34,track/4,5,0x71b7ff)
+        }
+        text("Ctrl+. to cancel",x+w-173,y+54,160,0xb1b8ce)
+    } else if !a.working && a.notice!="" {
+        let msg=a.notice.clone()
         let w=std.num.min(Native.width()-24,Native.measure(msg,0)+26)
         let x=(Native.width()-w)/2
         let y=Native.height()-if a.panes[a.focus].query.text=="" { 48 } else { 48+BAR_HEIGHT }

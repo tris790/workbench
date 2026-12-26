@@ -2,7 +2,7 @@
 
 Pass one UTF-8 file to `--script FILE`, or use `--script -` to send lines over stdin. Each line contains a command, one space, then its argument. The rest of the line is literal, including spaces and quotes. Use forward slashes for paths. Blank lines and lines beginning with `#` are ignored. Lines must be shorter than 65,535 bytes.
 
-The script uses the same model, selection and commands as the window. It runs with your file permissions. Only run trusted scripts. A file without `quit` leaves the window open for interactive use. Closing stdin requests exit. Include `wait` before exiting if a job must finish. No network control endpoint is opened.
+The script uses the same model, selection and commands as the window. Layout changes persist across runs. Set `WORKBENCH_CONFIG` to a separate config path to isolate scripted layouts. It runs with your file permissions. Only run trusted scripts. A file without `quit` leaves the window open for interactive use. Closing stdin requests exit. Include `wait` before exiting if a job must finish. No network control endpoint is opened.
 
 ```sh
 printf 'cd src\nwait\nselect core\nopen\nwait\nstate\nlist 0 10\nquit\n' | ./build/workbench --script -
@@ -13,7 +13,7 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | Command | Effect |
 | --- | --- |
 | `commands` | List command IDs for palette entries and key bindings |
-| `state` | Return panes in visual order, bounds, focused pane number, active modes, filter, cursor, selected count, errors, preview and menu choices |
+| `state` | Return panes in visual order, bounds, focused pane number, active modes, filter, cursor, selected count, errors, preview, `previewBounds` (empty when hidden) and menu choices |
 | `list [start [limit]]` | Read the focused pane in display order. Starts at zero and defaults to 100 entries. Up to 4,096 per page |
 | `metrics` | Report SDL drivers, initial paint and first rows in ms, input-frame count and p95 to renderer submission for the last 2,048 measured frames |
 | `wait` or `wait idle` | Wait for active scans, visible metadata, scrolling, jobs, device discovery and the selected preview. Times out after 60 seconds. Background icon decoding may continue |
@@ -26,16 +26,29 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | `split right`, `split bottom`, `swap [N]`, `close`, `balance` | Rearrange panes |
 | `dock 2 left`, `resize root 600` | Dock at left, right, top or bottom. Resize a split in thousandths of its parent |
 | `column size`, `sort date`, `density`, `hidden`, `thumbnails` | Toggle settings. Columns accept size, kind and date. Sorting adds name. Repeat the current sort to reverse it |
-| `preview on`, `preview off`, `preview-width 520` | Control the preview. Width 0 resets automatic sizing |
+| `preview on`, `preview off`, `preview-width 520` | Show or hide the preview. Width controls the default sidebar (0 for automatic sizing). Use the split divider after docking |
 | `play`, `seek -5`, `zoom 2000`, `zoom fit`, `pan 40 -12` | Control playback, seek in seconds, zoom in percent, pan by pixels |
-| `mkdir NAME`, `rename NAME`, `copy`, `cut`, `paste`, `trash`, `cancel` | File operations on the active pane. Paste targets the displayed directory. Wait after each submitted job |
+| `mkdir NAME`, `new-file NAME`, `rename NAME`, `copy`, `cut`, `paste`, `trash`, `cancel` | File operations on the active pane. Paste targets the displayed directory. Wait after each submitted job |
+| `terminal`, `edit-file`, `compress`, `decompress` | Launch a terminal, edit one file, create a ZIP or extract one archive. Wait for archive jobs |
 | `delete`, then `confirm` | Request and confirm permanent deletion. `key Escape` dismisses the prompt |
 | `palette [SEARCH]`, `devices`, `context`, `action 0` | Open commands and menus or invoke a configured action by zero-based index |
 | `places [SEARCH]` | Open quick navigation for the focused pane. Use `wait` to include drives, `state` to read choices and `key Enter` to open the highlighted result |
 | `config` | Open the active config file in a text editor. `state.config` reports its path. `wait` waits for the launch request to finish |
 | `key Ctrl+L`, `text VALUE`, `key Enter` | Drive the normal key and text handlers, including path and filter editing |
-| `click X Y`, `right X Y`, `down X Y`, `motion X Y`, `up X Y`, `wheel X Y DELTA` | Use logical window coordinates for pointer interactions |
+| `click X Y`, `right X Y`, `down X Y [Alt]`, `motion X Y`, `up X Y`, `wheel X Y DELTA` | Use logical window coordinates. Press on a row, move over another pane and release to copy the selection. Follow with `wait`. Use `down X Y Alt` to drag the pane or preview itself |
 | `capture PATH` | Save the current frame to a new PNG file. Existing files are protected |
 | `recover`, `quit` | Clear a reported failure or end the session |
 
 A failed command such as a missing selection blocks further mutations until `recover`. Inspect `state.error` and the individual pane errors after every operation. A script that exits with an uncleared command failure returns status 1. Launches and directory I/O can report errors asynchronously. The protocol addresses the process you launched. It does not take over a different running instance.
+
+## File drag checks
+
+Run `bash scripts/test-drag.sh` after building. It checks multi-selection, cancellation, list padding and clipboard preservation using temporary directories.
+
+For the native Wayland regression, use a disposable video and two different folders. Copy some text to the system clipboard, then drag the video out of Workbench onto a local browser file input. Change the clipboard text and repeat. Check that the browser sees the full file size, Workbench stays open and the latest clipboard text still pastes. Drag out once more, return to the other pane before releasing, and compare the copy with the original. The desktop supplies a real pointer button serial for these gestures, so scripted motion alone cannot exercise them.
+
+## Long file operations
+
+While a job runs, `state.message` describes the action. `state.progress` is -2 while the bar is hidden, -1 for an animated bar, or 0–100 for the percentage of top-level selections processed. The bar appears after two seconds and disappears when the job ends. Ctrl+. cancels the job.
+
+On Linux, run `bash scripts/test-progress.sh` after building with Clang and jq installed. The test deletes 200 temporary files with a 50 ms delay per deletion. It checks that the bar stays hidden at 1.7 seconds, appears by 2.3 seconds, advances and disappears after completion. Set `SDL_VIDEO_DRIVER=wayland` to watch the test.
