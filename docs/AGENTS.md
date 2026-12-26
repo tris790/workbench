@@ -34,8 +34,8 @@ The [architecture proposal](../design/architecture.md) covers implementation cho
 - Omit toolbar buttons for Back, Forward, Parent and Refresh. Omit path icons, split/preview buttons, overflow menus and persistent sidebars.
 - Omit the column header row, permanent filter, status bar and item or selection counts. Keep navigation and sorting accessible by keyboard.
 - Keep [25px of padding](reference/list-padding.png) on all four sides of each file list below its path. It stays fixed during scrolling.
-- Use JetBrains Mono Regular and SemiBold with ligatures disabled for filenames. Preserve the bundled font license.
-- The mockup uses a dark indigo background, blue selection, small file icons, 22px rows, a 28px path bar and subdued metadata.
+- Use 16px JetBrains Mono Regular and SemiBold throughout the UI, including paths, filters, menus, palette, metadata and previews. Use a 10px character advance without ligatures. Preserve the bundled font license.
+- Default to 28px rows. Keep the dark indigo background, blue selection, small file icons, 28px path bar and subdued metadata.
 - Show names, sizes and modified dates by default. Let users choose columns, sorting and row density through the command palette.
 
 ## Panes and navigation

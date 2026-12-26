@@ -60,7 +60,7 @@ Ctrl+, creates a copy of [the example](config.example.json) on first use and ope
 
 ```json
 {
-  "rowHeight": 22,
+  "rowHeight": 28,
   "showHidden": false,
   "thumbnails": true,
   "smoothScroll": true,

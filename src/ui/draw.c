@@ -7,7 +7,10 @@
 #include <time.h>
 #include <stdio.h>
 
-static TTF_Font *fonts[3], *fallback;
+enum { REGULAR, SEMIBOLD, FONT_COUNT };
+enum { FONT_SIZE = 16, ADVANCE = 10, COLUMN_GAP = 12 };
+static TTF_Font *fonts[FONT_COUNT], *fallback;
+static float font_height;
 static SDL_Texture *atlas;
 static bool rows_drawn;
 static int cell, columns;
@@ -21,7 +24,7 @@ static Glyph cache[4096];
 static unsigned capacity;
 
 void draw_shutdown(void) {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < FONT_COUNT; i++) {
         TTF_CloseFont(fonts[i]);
         fonts[i] = NULL;
     }
@@ -35,15 +38,15 @@ void draw_shutdown(void) {
 bool draw_init(SDL_Renderer *r, float s) {
     if (atlas)
         draw_shutdown();
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < FONT_COUNT; i++) {
         char *path = NULL;
         SDL_asprintf(&path, "%sassets/JetBrainsMono-%s.ttf", SDL_GetBasePath(),
-                     i == 1 ? "SemiBold" : "Regular");
-        fonts[i] = TTF_OpenFont(path, (i == 2 ? 11 : 12) * s);
+                     i == SEMIBOLD ? "SemiBold" : "Regular");
+        fonts[i] = TTF_OpenFont(path, FONT_SIZE * s);
         SDL_free(path);
         if (!fonts[i])
             return false;
-        TTF_SetFontHinting(fonts[i], TTF_HINTING_LIGHT);
+        TTF_SetFontHinting(fonts[i], TTF_HINTING_NORMAL);
         TTF_SetFontKerning(fonts[i], false);
     }
 #ifdef _WIN32
@@ -53,7 +56,8 @@ bool draw_init(SDL_Renderer *r, float s) {
 #else
     const char *alt = "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc";
 #endif
-    fallback = TTF_OpenFont(alt, 12 * s);
+    font_height = TTF_GetFontHeight(fonts[REGULAR]) / s;
+    fallback = TTF_OpenFont(alt, FONT_SIZE * s);
     cell = (int)ceilf(24 * s);
     columns = 2048 / cell;
     capacity = SDL_min(SDL_arraysize(cache), (unsigned)(columns * columns));
@@ -66,7 +70,10 @@ bool draw_init(SDL_Renderer *r, float s) {
 static Glyph *glyph(Uint32 ch, int style) {
     if (ch < 32)
         ch = 0xfffd;
-    unsigned k = (ch * 2654435761u + (unsigned)style * 40503u) % capacity;
+    // Keep the common text and shortcut glyphs resident at every display scale.
+    enum { ASCII_COUNT = 95, RESERVED = FONT_COUNT * ASCII_COUNT };
+    unsigned k = ch < 127 ? style * ASCII_COUNT + ch - 32
+                          : RESERVED + (ch * 2654435761u + (unsigned)style * 40503u) % (capacity - RESERVED);
     Glyph *g = &cache[k];
     if (g->ch == ch && g->style == style)
         return g;
@@ -74,7 +81,7 @@ static Glyph *glyph(Uint32 ch, int style) {
     if (!TTF_FontHasGlyph(f, ch) && fallback)
         f = fallback;
     SDL_Surface *v = TTF_RenderGlyph_Blended(f, ch, (SDL_Color){255, 255, 255, 255});
-    *g = (Glyph){.style = style, .ch = ch, .advance = style == 2 ? 6.6f : 7.2f};
+    *g = (Glyph){.style = style, .ch = ch, .advance = ADVANCE};
     if (v) {
         SDL_Surface *a = SDL_ConvertSurface(v, SDL_PIXELFORMAT_RGBA32);
         if (a) {
@@ -82,8 +89,8 @@ static Glyph *glyph(Uint32 ch, int style) {
                              SDL_min(cell, a->h)};
             SDL_UpdateTexture(atlas, &rect, a->pixels, a->pitch);
             SDL_RectToFRect(&rect, &g->src);
-            if (ch > 127 && v->w > 11 * scale)
-                g->advance = 14.4f;
+            if (ch > 127 && v->w > 1.5f * g->advance * scale)
+                g->advance *= 2;
             SDL_DestroySurface(a);
         }
         SDL_DestroySurface(v);
@@ -140,7 +147,7 @@ int host_measure(SLICE(s), int style) {
         Uint32 ch = SDL_StepUTF8(&t, &s_len);
         if (!ch)
             break;
-        size += ch < 128 ? (style == 2 ? 6.6f : 7.2f) : glyph(ch, style)->advance;
+        size += ch < 128 ? ADVANCE : glyph(ch, style)->advance;
     }
     return (int)roundf(size);
 }
@@ -149,7 +156,7 @@ int text_width(const char *s, int style) {
 }
 
 static void label(const char *s, size_t n, float x, float y, float width, int style, uint32_t c,
-                  const uint32_t *marks, uint32_t hits, bool active) {
+                  const uint32_t *marks, uint32_t hits, const Rect *active) {
     if (width <= 0 || !n)
         return;
     const char *t = s;
@@ -170,11 +177,12 @@ static void label(const char *s, size_t n, float x, float y, float width, int st
             emph = marked;
             ink(emph ? (active ? 0x101f3e : 0xb0d2ff) : c);
         }
-        Glyph *g = glyph(ch, marked ? 1 : style);
+        Glyph *g = glyph(ch, marked ? SEMIBOLD : style);
         if (x + g->advance > limit + 0.5f)
             break;
-        if (n && x + g->advance + 6 > limit) {
+        if (n && x + g->advance + ADVANCE > limit + 0.5f) {
             g = glyph(0x2026, style);
+            ch = 0x2026;
             n = 0;
         }
         if (g->src.w && ch != ' ') {
@@ -183,15 +191,15 @@ static void label(const char *s, size_t n, float x, float y, float width, int st
             SDL_RenderTexture(renderer, atlas, &g->src, &dest);
         }
         if (marked && active)
-            fill(x, y + 15, g->advance, 1, c);
+            fill(x, SDL_min(y + font_height - 1, active->y + active->h - 1), g->advance, 1, c);
         x += g->advance;
     }
 }
 void host_text(SLICE(s), int x, int y, int w, int style, uint32_t rgb) {
-    label((const char *)s, s_len, x, y, w, style, rgb, NULL, 0, false);
+    label((const char *)s, s_len, x, y - font_height * 0.5f, w, style, rgb, NULL, 0, NULL);
 }
 void draw_text(const char *s, float x, float y, float w, int style, uint32_t rgb) {
-    label(s, strlen(s), x, y, w, style, rgb, NULL, 0, false);
+    label(s, strlen(s), x, y, w, style, rgb, NULL, 0, NULL);
 }
 
 static void icon(const char *name, const char *file, float x, float y, bool active) {
@@ -306,10 +314,10 @@ static void human(char *out, size_t n, uint64_t bytes) {
     }
     SDL_snprintf(out, n, (unit && v < 100) ? "%.1f %s" : "%.0f %s", v, units[unit]);
 }
-static void right(const char *s, int *x, int y, int w, uint32_t c) {
-    int n = SDL_min(w, text_width(s, 2));
-    draw_text(s, *x - n, y, n + 1, 2, c);
-    *x -= w + 10;
+static void right(const char *s, int *x, float y, int w, uint32_t c) {
+    int n = SDL_min(w, text_width(s, REGULAR));
+    draw_text(s, *x - n, y, n, REGULAR, c);
+    *x -= w + COLUMN_GAP;
 }
 void host_row(uint64_t id, int i, const Rect *b, int flags) {
     rows_drawn = true;
@@ -327,10 +335,22 @@ void host_row(uint64_t id, int i, const Rect *b, int flags) {
     icon(type, file, x, y, active);
     SDL_free(file);
     if (entry.symlink)
-        draw_text("↗", x + 7, y + 4, 12, 2, active ? 0x1d2232 : 0xeaf3ff);
+        draw_text("↗", x + 7, y, 12, REGULAR, active ? 0x1d2232 : 0xeaf3ff);
     uint32_t sub = active ? 0x253b61 : 0x959eb8;
     char buf[64];
-    if ((flags & 8) && b->w > 265) {
+    float text_y = b->y + (b->h - font_height) * 0.5f;
+    int name_x = x + 22;
+    // Leave room for at least twelve filename characters in a narrow split.
+    int budget = r - name_x - 12 * ADVANCE;
+    int field = 7 * ADVANCE + COLUMN_GAP;
+    bool size = (flags & 4) && budget >= field;
+    if (size)
+        budget -= field;
+    bool kind = (flags & 16) && budget >= field;
+    if (kind)
+        budget -= field;
+    if ((flags & 8) && budget >= 5 * ADVANCE + COLUMN_GAP) {
+        bool full_date = budget >= 10 * ADVANCE + COLUMN_GAP;
         buf[0] = 0;
         if (meta.modified > 0) {
             time_t ts = meta.modified;
@@ -340,24 +360,25 @@ void host_row(uint64_t id, int i, const Rect *b, int flags) {
 #else
             localtime_r(&ts, &t);
 #endif
-            strftime(buf, sizeof buf, b->w > 380 ? "%Y-%m-%d" : "%m-%d", &t);
+            strftime(buf, sizeof buf, full_date ? "%Y-%m-%d" : "%m-%d", &t);
         }
-        right(buf, &r, y + 1, b->w > 380 ? 67 : 36, sub);
+        right(buf, &r, text_y, (full_date ? 10 : 5) * ADVANCE, sub);
     }
-    if ((flags & 4) && b->w > 172) {
+    if (size) {
         buf[0] = 0;
         if (!entry.directory && meta.size != UINT64_MAX)
             human(buf, sizeof buf, meta.size);
-        right(buf, &r, y + 1, 54, sub);
+        right(buf, &r, text_y, 7 * ADVANCE, sub);
     }
-    if ((flags & 16) && b->w > 230)
-        right(type, &r, y + 1, 47, sub);
+    if (kind)
+        right(type, &r, text_y, 7 * ADVANCE, sub);
     uint32_t marks[512], hits = 0;
     size_t n = strlen(entry.name);
     if (*l->query)
         hits =
             wb_marks((const uint8_t *)l->query, strlen(l->query), (const uint8_t *)entry.name, n, marks, 512);
-    label(entry.name, n, x + 22, y, r - x - 22, 0, active ? 0x151e32 : 0xd9ddef, marks, hits, active);
+    label(entry.name, n, name_x, text_y, r - name_x, REGULAR, active ? 0x151e32 : 0xd9ddef, marks, hits,
+          active ? b : NULL);
 }
 void host_visual(const Rect *b) {
     preview_draw((SDL_FRect){b->x, b->y, b->w, b->h});

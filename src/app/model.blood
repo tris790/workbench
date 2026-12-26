@@ -88,9 +88,13 @@ priv struct App {
     last_failure: str = ""
 }
 
+priv const BAR_HEIGHT: i32 = 28
+priv const LIST_INSET: i32 = 25
+
 priv fn list_box(p: Pane) -> Rect {
-    let extra: i32 = if p.query.text == "" { 0 } else { 25 }
-    rect(p.box.x+25, p.box.y+53, p.box.w-50, p.box.h-78-extra)
+    let extra: i32 = if p.query.text == "" { 0 } else { BAR_HEIGHT }
+    rect(p.box.x+LIST_INSET, p.box.y+BAR_HEIGHT+LIST_INSET,
+        p.box.w-2*LIST_INSET, p.box.h-BAR_HEIGHT-2*LIST_INSET-extra)
 }
 
 priv fn notify(mut a: App, text: str) needs { Native } {

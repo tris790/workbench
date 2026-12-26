@@ -8,8 +8,10 @@ priv struct Shortcut {
     targets: Vec<str>
 }
 
+priv const DEFAULT_ROW: i32 = 28
+
 priv struct Settings {
-    row: i32 = 22
+    row: i32 = DEFAULT_ROW
     size: bool = true
     date: bool = true
     kind: bool = false
@@ -23,7 +25,7 @@ priv struct Settings {
 priv fn parse_settings(source: str) -> Settings fails { std.json.Bad } {
     let parser = std.json.Cursor.new(source)
     let .Some(doc) = parser.next_doc()? else { fail std.json.Bad {at:0,expected:"settings object",found:.End} }
-    let height = doc.i64_or("rowHeight",22)?
+    let height = doc.i64_or("rowHeight",DEFAULT_ROW.to_i64())?
     if height < 18 || height > 48 { fail std.json.Bad { at: 0, expected: "valid setting", found: .Other } }
     let settings = Settings {
         row: height.to_i32(),

@@ -377,19 +377,31 @@ static void center_text(const char *text, float y, int style, Uint32 color) {
     draw_text(text, view.area.x + fmaxf(8, (view.area.w-w)/2), y, view.area.w-16, style, color);
 }
 
+enum { LINE_HEIGHT = 22, MEDIA_FOOTER = LINE_HEIGHT + 24 };
+
 static void controls(void) {
     SDL_FRect a = view.area;
     double duration = view.shown.duration, elapsed = view.shown.position;
     float fraction = duration > 0 ? (float)SDL_clamp(elapsed / duration, 0., 1.) : 0;
-    float y = a.y + a.h - 43;
+    float y = a.y + a.h - MEDIA_FOOTER;
     box(a.x + 14, y, a.w - 28, 2, 0x3b4056);
     box(a.x + 14, y, (a.w - 28) * fraction, 2, 0x8bb4fa);
     char timer[80];
     int pos = (int)fmin(elapsed, 1e9), total = (int)fmin(duration, 1e9);
     SDL_snprintf(timer, sizeof(timer), "%d:%02d / %d:%02d", pos/60, pos%60, total/60, total%60);
-    float tw = (float)text_width(timer, 2);
-    draw_text(timer, a.x+a.w-14-tw, y+12, tw+1, 2, 0xa8b1cb);
-    draw_text(view.shown.playing ? "Pause" : "Play", a.x+14, y+11, a.w-tw-30, 1, 0x92b9ff);
+    float available = a.w - 28 - text_width("Pause", 1) - 10;
+    if (text_width(timer, 0) > available)
+        SDL_snprintf(timer, sizeof(timer), "%d:%02d", pos/60, pos%60);
+    float tw = (float)text_width(timer, 0);
+    if (tw <= available) draw_text(timer, a.x+a.w-14-tw, y+12, tw, 0, 0xa8b1cb);
+    draw_text(view.shown.playing ? "Pause" : "Play", a.x+14, y+12, a.w-28, 1, 0x92b9ff);
+}
+
+static int cells(Uint32 cp, int col) {
+    if (cp == '\t') return 4 - col%4;
+    bool wide = (cp>=0x2e80 && cp<=0x9fff) || (cp>=0xac00 && cp<=0xd7a3) ||
+                (cp>=0xff01 && cp<=0xff60) || cp>=0x1f300;
+    return wide ? 2 : 1;
 }
 
 // Compute line breaks once for each width. Keep byte offsets into the
@@ -404,14 +416,12 @@ static void wrap_excerpt(int columns) {
     while (*s) {
         view.starts[view.rows++] = (Uint32)(s - text);
         for (int col = 0; *s && *s != '\n' && col < columns;) {
+            const char *start = s;
             Uint32 cp = SDL_StepUTF8(&s, NULL);
             if (cp == '\r' || cp == 0xfeff) continue;
-            if (cp == '\t') col += 4 - col%4;
-            else {
-                bool wide = (cp>=0x2e80 && cp<=0x9fff) || (cp>=0xac00 && cp<=0xd7a3) ||
-                            (cp>=0xff01 && cp<=0xff60) || cp>=0x1f300;
-                col += wide ? 2 : 1;
-            }
+            int n = cells(cp, col);
+            if (col && col+n > columns && cp != '\t') { s = start; break; }
+            col += n;
         }
         if (*s == '\n') ++s;
     }
@@ -420,9 +430,9 @@ static void wrap_excerpt(int columns) {
 
 static void draw_excerpt(void) {
     SDL_FRect a = view.area;
-    int rows = SDL_max(1, (int)((a.h - 18) / 19));
-    int cell_width = text_width("0123456789", 0);
-    int columns = SDL_clamp((int)((a.w - 18) * 10 / SDL_max(1, cell_width)), 1, 512);
+    int rows = SDL_max(1, (int)((a.h - 18) / LINE_HEIGHT));
+    int cell_width = text_width("0", 0);
+    int columns = SDL_clamp((int)((a.w - 18) / SDL_max(1, cell_width)), 1, 512);
     if (columns != view.wrap_columns) wrap_excerpt(columns);
     if (!view.starts) return;
     view.max_line = SDL_max(0, view.rows - rows);
@@ -436,14 +446,14 @@ static void draw_excerpt(void) {
             Uint32 cp = SDL_StepUTF8(&s, NULL);
             if (cp == '\r' || cp == '\n' || cp == 0xfeff) continue;
             if (cp == '\t') {
-                do { *end++ = ' '; } while (++column % 4);
+                do { *end++ = ' '; } while (++column % 4 && column < columns);
             } else {
                 end = SDL_UCS4ToUTF8(cp, end);
-                ++column;
+                column += cells(cp, column);
             }
         }
         *end = 0;
-        draw_text(text, a.x+9, a.y+9+(line-view.line)*19, a.w-18, 0,
+        draw_text(text, a.x+9, a.y+9+(line-view.line)*LINE_HEIGHT, a.w-18, 0,
                   view.shown.kind == BINARY ? 0xa8b1cb : 0xc3cde9);
     }
     if (view.max_line) {
@@ -489,8 +499,8 @@ static SDL_Texture *zoom_texture(SDL_FRect target, SDL_FRect visible, SDL_FRect 
 static void draw_bitmap(void) {
     SDL_FRect a = view.area;
     if (view.shown.kind == IMAGE) preview_pan(0, 0);
-    if (playable()) a.h -= 44;
-    if (view.shown.kind == PDF) a.h -= 24;
+    if (playable()) a.h -= MEDIA_FOOTER;
+    if (view.shown.kind == PDF) a.h -= LINE_HEIGHT + 8;
     double scale = view.shown.kind == IMAGE ? preview_scale() / pixel_density() :
                    fmin((a.w-18) / native_width(), (a.h-18) / native_height());
     if (scale <= 0) return;
@@ -514,13 +524,16 @@ static void draw_bitmap(void) {
     if (view.shown.kind == PDF) {
         char pages[64];
         SDL_snprintf(pages, sizeof(pages), "Page %d / %d", view.page + 1, view.shown.pages);
-        center_text(pages, a.y+a.h, 2, 0xa8b1cb);
+        if (text_width(pages, 0) > a.w-16)
+            SDL_snprintf(pages, sizeof(pages), "%d / %d", view.page + 1, view.shown.pages);
+        center_text(pages, a.y+a.h, 0, 0xa8b1cb);
     } else if (view.hint_until) {
         char hint[80];
         SDL_snprintf(hint, sizeof(hint), "%d × %d", view.shown.width, view.shown.height);
-        float width = (float)text_width(hint, 2) + 16;
-        box(a.x+(a.w-width)/2, a.y+a.h-33, width, 23, 0x242537);
-        center_text(hint, a.y+a.h-29, 2, 0xc3cde9);
+        float width = fminf(a.w, text_width(hint, 0) + 16);
+        float top = a.y+a.h-LINE_HEIGHT-18;
+        box(a.x+(a.w-width)/2, top, width, LINE_HEIGHT+8, 0x242537);
+        center_text(hint, top+4, 0, 0xc3cde9);
     }
 }
 
@@ -534,12 +547,24 @@ void preview_draw(SDL_FRect area) {
         if (!SDL_GetRectIntersection(&clip, &previous, &clip)) return;
     }
     SDL_SetRenderClipRect(view.renderer, &clip);
-    float center = area.y + area.h*.5f - 8;
+    float center = area.y + (area.h - LINE_HEIGHT)*.5f;
     if (view.shown.kind == FAILED) {
         center_text(view.shown.text ? view.shown.text : "Preview unavailable", center, 0, 0xa8b1cb);
     } else if (view.shown.kind == AUDIO) {
-        center_text(view.shown.playing ? "Playing audio" : "Audio", center-14, 1, 0xd9ddef);
-        center_text(view.shown.audio_info, center+10, 2, 0xa8b1cb);
+        char info[sizeof view.shown.audio_info];
+        SDL_strlcpy(info, view.shown.audio_info, sizeof info);
+        char *lines[3] = {info};
+        int count = 1;
+        while (count < 3 && text_width(lines[count-1], 0) > area.w-16) {
+            char *separator = SDL_strstr(lines[count-1], "  ·  ");
+            if (!separator) break;
+            *separator = 0;
+            lines[count++] = separator + SDL_strlen("  ·  ");
+        }
+        float top = center - (MEDIA_FOOTER + count*LINE_HEIGHT + 6)*.5f;
+        center_text(view.shown.playing ? "Playing audio" : "Audio", top, 1, 0xd9ddef);
+        for (int i = 0; i < count; ++i)
+            center_text(lines[i], top+6+(i+1)*LINE_HEIGHT, 0, 0xa8b1cb);
     } else if (view.shown.text) {
         draw_excerpt();
     } else if (view.texture) {

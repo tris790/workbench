@@ -1,7 +1,12 @@
 namespace workbench
 
-priv fn text(s: str,x: i32,y: i32,width: i32,color: u32) needs { Native } {
-    Native.text(s,x,y,width,0,color)
+priv const EDIT_HEIGHT: i32 = 22
+priv const PALETTE_HEADER: i32 = 40
+priv const PALETTE_ROW: i32 = 32
+priv const MENU_ROW: i32 = 30
+
+priv fn text(s: str,x: i32,center_y: i32,width: i32,color: u32) needs { Native } {
+    Native.text(s,x,center_y,width,0,color)
 }
 
 priv fn fill(x: i32,y: i32,w: i32,h: i32,color: u32) needs { Native } {
@@ -17,20 +22,22 @@ priv fn paint_edit(e: Edit, box: Rect, composition: str, placeholder: str) needs
     let left = edit_origin(e,box)
     let (lo,hi) = cut_points(e)
     let x = left+Native.measure(e.text[0..e.caret],0)
-    let y = box.y+(box.h-16)/2
+    let center = box.y+box.h/2
+    let y = center-EDIT_HEIGHT/2
     if lo != hi {
         let start = left+Native.measure(e.text[0..lo],0)
-        fill(start,y-1,Native.measure(e.text[lo..hi],0),18,0x476397)
+        fill(start,y,Native.measure(e.text[lo..hi],0),EDIT_HEIGHT,0x476397)
     }
-    if e.text == "" && composition == "" { text(placeholder,left+2,y,box.w-2,0x949cb5) }
-    else { text(e.text,left,y,box.w+box.x-left,0xe3ebff) }
+    if e.text == "" && composition == "" { text(placeholder,left+2,center,box.w-2,0x949cb5) }
+    // Let the clip rectangle cut off editable text. Keep the ellipsis outside it.
+    else { text(e.text,left,center,box.w+box.x-left+EDIT_HEIGHT,0xe3ebff) }
     if composition != "" {
-        fill(x,y,box.w,17,0x272c40)
-        text(composition,x,y,box.w,0x92b9ff)
-        fill(x,y+16,Native.measure(composition,0),1,0x92b9ff)
+        fill(x,y,box.w,EDIT_HEIGHT,0x272c40)
+        text(composition,x,center,box.w,0x92b9ff)
+        fill(x,y+EDIT_HEIGHT-1,Native.measure(composition,0),1,0x92b9ff)
     }
-    fill(x,y,1,16,0xd5e5ff)
-    Native.ime(rect(x,y,1,16))
+    fill(x,y,1,EDIT_HEIGHT,0xd5e5ff)
+    Native.ime(rect(x,y,1,EDIT_HEIGHT))
     Native.clip(Rect {})
 }
 
@@ -38,16 +45,27 @@ priv fn paint_bar(a: App,p: Pane) needs { Native } {
     let b = p.box
     let active = p.id == a.focus
     let editing = active && a.mode=="path"
-    fill(b.x,b.y,b.w,28,if active { 0x272c40 } else { 0x232534 })
-    fill(b.x,b.y+27,b.w,1,if editing { 0x92b9ff } else if active { 0x526486 } else { 0x303243 })
-    if editing { paint_edit(a.edit,rect(b.x+10,b.y,b.w-20,27),a.composition,"");return }
+    fill(b.x,b.y,b.w,BAR_HEIGHT,if active { 0x272c40 } else { 0x232534 })
+    fill(b.x,b.y+BAR_HEIGHT-1,b.w,1,if editing { 0x92b9ff } else if active { 0x526486 } else { 0x303243 })
+    let field = path_box(b)
+    if editing { paint_edit(a.edit,field,a.composition,"");return }
     let name = leaf(p.path)
     let prefix = p.path[0..p.path.len()-name.len()].clone()
     let end = Native.measure(name,1)
-    let space = std.num.max(0,b.w-20)
-    let width = std.num.min(Native.measure(prefix,0),std.num.max(0,space-end))
-    text(prefix,b.x+10,b.y+6,width,if active { 0xb2c8ea } else { 0xa8b1cb })
-    Native.text(name,b.x+10+width,b.y+6,space-width,1,if active { 0x92b9ff } else { 0xd7dcee })
+    let space = field.w
+    let width = Native.measure(prefix,0)
+    let center = b.y+BAR_HEIGHT/2
+    let tint:u32 = if active { 0xb2c8ea } else { 0xa8b1cb }
+    if width+end>space {
+        // Preserve the separator before the current directory when abbreviating a path.
+        let slash = Native.measure("/",0)
+        width = std.num.max(0,space-end)/slash*slash
+        if width>=2*slash {
+            text(prefix,field.x,center,width-slash,tint)
+            text("/",field.x+width-slash,center,slash,tint)
+        } else { width=0 }
+    } else { text(prefix,field.x,center,width,tint) }
+    Native.text(name,field.x+width,center,space-width,1,if active { 0x92b9ff } else { 0xd7dcee })
 }
 
 priv fn thumb(p: Pane,row: i32) -> Rect needs { Native } {
@@ -61,7 +79,7 @@ priv fn thumb(p: Pane,row: i32) -> Rect needs { Native } {
 
 priv fn paint_pane(a: App,p: Pane) needs { Native } {
     let b = p.box
-    if b.w<20 || b.h<28 { return }
+    if b.w<20 || b.h<BAR_HEIGHT { return }
     let active = p.id==a.focus
     let row = a.settings.row
     paint_bar(a,p)
@@ -87,9 +105,9 @@ priv fn paint_pane(a: App,p: Pane) needs { Native } {
         if n==0 || err!="" {
             let msg = if err!="" { err.clone() } else if !Native.done(p.id) { "Loading…" }
                 else if p.query.text!="" { "No matches · Esc to clear" } else { "Empty folder" }
-            let y = if n==0 { area.y+8 } else { area.y+area.h-22 }
-            if n>0 { fill(area.x,y-3,area.w,24,0x272c40) }
-            text(msg,area.x+6,y,area.w-12,if err!="" { 0xffa6a4 } else { 0x959eb8 })
+            let y = if n==0 { area.y } else { area.y+area.h-BAR_HEIGHT }
+            if n>0 { fill(area.x,y,area.w,BAR_HEIGHT,0x272c40) }
+            text(msg,area.x+6,y+BAR_HEIGHT/2,area.w-12,if err!="" { 0xffa6a4 } else { 0x959eb8 })
         }
         Native.clip(Rect {})
         if inside(b,a.mouse.x,a.mouse.y) || a.drag=="scroll" {
@@ -97,52 +115,68 @@ priv fn paint_pane(a: App,p: Pane) needs { Native } {
         }
     }
     if p.query.text!="" {
-        let y = b.y+b.h-25
-        fill(b.x,y,b.w,25,0x262b40)
+        let field = filter_box(b)
+        let y = field.y
+        let center = y+BAR_HEIGHT/2
+        fill(b.x,y,b.w,BAR_HEIGHT,0x262b40)
         fill(b.x,y,b.w,1,0x5777aa)
-        Native.icon("Search","",rect(b.x+9,y+5,15,15))
-        if active && a.mode=="" { paint_edit(p.query,rect(b.x+30,y,b.w-39,25),a.composition,"") }
-        else { text(p.query.text,b.x+30,y+5,b.w-39,0xd9ddef) }
+        Native.icon("Search","",rect(b.x+9,center-7,15,15))
+        if active && a.mode=="" { paint_edit(p.query,field,a.composition,"") }
+        else { text(p.query.text,field.x,center,field.w,0xd9ddef) }
     }
 }
 
 priv fn menu_rows() -> u64 needs { Native } {
-    std.num.clamp((Native.height()-68)/26,2,10).to_u64()
+    std.num.clamp((Native.height()-PALETTE_HEADER-20)/PALETTE_ROW,1,10).to_u64()
+}
+
+priv fn overlay_field(panel: Rect, mode: str) -> Rect {
+    if mode is "palette" | "devices" { return rect(panel.x+12,panel.y,panel.w-24,PALETTE_HEADER) }
+    rect(panel.x+12,panel.y+35,panel.w-24,32)
 }
 
 priv fn paint_overlay(mut a: App) needs { Native } {
     let menu = a.mode=="context"
     let palette = a.mode=="palette" || a.mode=="devices"
-    let w = std.num.min(Native.width()-12,if menu { 212 } else { 426 })
     let visible = std.num.min(menu_rows(),std.num.max(1,a.choices.len()))
-    let h = if palette { 42+visible.to_i32()*26 } else { 64 }
+    let row = PALETTE_ROW
+    let w = if menu { 264 } else { 520 }
+    let h = if palette { PALETTE_HEADER+8+visible.to_i32()*row } else { 76 }
     if menu {
-        h=8
+        let count:i32=0
         let icons=false
+        h=8
         for item in a.choices {
             if item.tool!="" { icons=true }
-            else { h+=if item.cmd=="-" { 7 } else { 24 } }
+            else if item.cmd=="-" { h+=7 }
+            else {
+                count+=1
+                w=std.num.max(w,Native.measure(item.label,0)+Native.measure(item.hint,0)+44)
+            }
         }
-        if icons { h+=34 }
+        if icons { h+=7+MENU_ROW }
+        row=std.num.clamp((Native.height()-6-h)/std.num.max(1,count),EDIT_HEIGHT,MENU_ROW)
+        h+=count*row
     }
+    w=std.num.min(w,Native.width()-12)
     let x = if menu { std.num.clamp(a.origin_x,3,Native.width()-w-3) } else { (Native.width()-w)/2 }
-    let y = if menu { std.num.clamp(a.origin_y,3,std.num.max(3,Native.height()-h-3)) } else { Native.height()/12 }
+    let y = std.num.clamp(if menu { a.origin_y } else { Native.height()/12 },3,std.num.max(3,Native.height()-h-3))
     a.popup = rect(x,y,w,h)
     Native.panel(a.popup)
     let yy = y+4
     if palette {
-        paint_edit(a.edit,rect(x+12,y,w-24,34),a.composition,if a.mode=="devices" { "Drives and devices…" } else { "Search commands…" })
-        fill(x+1,y+34,w-2,1,0x383b4e)
-        yy+=34
+        paint_edit(a.edit,overlay_field(a.popup,a.mode),a.composition,if a.mode=="devices" { "Drives and devices…" } else { "Search commands…" })
+        fill(x+1,y+PALETTE_HEADER,w-2,1,0x383b4e)
+        yy+=PALETTE_HEADER
         if a.choices.is_empty() {
-            text(if a.device_busy { "Looking for devices…" } else { "No results" },x+12,yy+5,w-24,0x959eb8)
+            text(if a.device_busy { "Looking for devices…" } else { "No results" },x+12,yy+row/2,w-24,0x959eb8)
         }
     } else if !menu {
-        let msg = if a.mode=="delete" { "Permanently delete ${Native.picks(a.focus)} selected?  Enter / Esc" }
+        let msg = if a.mode=="delete" { "Permanently delete ${Native.picks(a.focus)} selected?" }
             else if a.mode=="mkdir" { "New directory" } else { "Rename" }
-        text(msg,x+12,y+9,w-24,if a.mode=="delete" { 0xffa6a4 } else { 0x92b9ff })
-        if a.mode=="delete" { text("This cannot be undone.",x+12,y+34,w-24,0xd9ddef) }
-        else { paint_edit(a.edit,rect(x+12,y+27,w-24,30),a.composition,"Name") }
+        text(msg,x+12,y+21,w-24,if a.mode=="delete" { 0xffa6a4 } else { 0x92b9ff })
+        if a.mode=="delete" { text("Enter to delete · Esc to cancel",x+12,y+51,w-24,0xd9ddef) }
+        else { paint_edit(a.edit,overlay_field(a.popup,a.mode),a.composition,"Name") }
         return
     }
     let icon_x=x+6
@@ -154,30 +188,29 @@ priv fn paint_overlay(mut a: App) needs { Native } {
         let hot=i==a.hot
         if menu && item.tool!="" {
             if icon_x==x+6 { fill(x+6,yy+3,w-12,1,0x424457);yy+=7 }
-            if icon_x+27>x+w { continue }
-            let box=rect(icon_x,yy,26,26)
+            if icon_x+MENU_ROW>x+w-4 { continue }
+            let box=rect(icon_x,yy,MENU_ROW,MENU_ROW)
             if hot { Native.fill(box,0x384769) }
-            if item.tool!="Custom" || item.icon!="" { Native.icon(item.tool,item.icon,rect(icon_x+5,yy+5,16,16)) }
-            else { Native.text(item.label[0..item.label.next_grapheme(0)],icon_x+9,yy+5,16,1,0x92b9ff) }
+            if item.tool!="Custom" || item.icon!="" { Native.icon(item.tool,item.icon,rect(icon_x+7,yy+7,16,16)) }
+            else { Native.text(item.label[0..item.label.next_grapheme(0)],icon_x+10,yy+MENU_ROW/2,18,1,0x92b9ff) }
             a.choices[i].box=box
             if hot {
-                let width=std.num.min(Native.width()-12,Native.measure(item.label,2)+16)
+                let width=std.num.min(Native.width()-12,Native.measure(item.label,0)+16)
                 let left=std.num.min(Native.width()-width-6,icon_x)
-                let top=if yy+58<Native.height() { yy+30 } else { yy-30 }
-                Native.panel(rect(left,top,width,24))
-                Native.text(item.label,left+8,top+5,width-15,2,0xd9ddef)
+                let top=if yy+2*MENU_ROW+10<Native.height() { yy+MENU_ROW+5 } else { yy-MENU_ROW-5 }
+                Native.panel(rect(left,top,width,MENU_ROW))
+                text(item.label,left+8,top+MENU_ROW/2,width-16,0xd9ddef)
             }
-            icon_x+=28
+            icon_x+=MENU_ROW+2
             continue
         }
-        let height:i32=if menu { 24 } else { 26 }
-        let box=rect(x+4,yy,w-8,height)
+        let box=rect(x+4,yy,w-8,row)
         a.choices[i].box=box
         if hot { Native.fill(box,0x384769) }
-        let hint=std.num.min(w/2,Native.measure(item.hint,2))
-        text(item.label,x+12,yy+5,w-hint-31,if hot {0xeff4ff} else {0xd5dbf1})
-        Native.text(item.hint,x+w-hint-12,yy+5,hint,2,if hot {0xb9cbee} else {0x959eb8})
-        yy+=height
+        let hint=std.num.min(w/2,Native.measure(item.hint,0))
+        text(item.label,x+12,yy+row/2,w-hint-36,if hot {0xeff4ff} else {0xd5dbf1})
+        text(item.hint,x+w-hint-12,yy+row/2,hint,if hot {0xb9cbee} else {0x959eb8})
+        yy+=row
     }
 }
 
@@ -190,18 +223,22 @@ priv fn paint(mut a: App) needs { Native } {
     if a.preview {
         let r=a.preview_box
         Native.fill(r,0x1d1e2a)
-        fill(r.x,r.y,r.w,28,if a.preview_focus {0x272c40} else {0x232534})
+        let center = r.y+BAR_HEIGHT/2
+        fill(r.x,r.y,r.w,BAR_HEIGHT,if a.preview_focus {0x272c40} else {0x232534})
         fill(r.x,r.y,1,r.h,if a.drag=="preview-size" || (a.mouse.x-r.x).abs()<=4 {0x92b9ff} else {0x383b4e})
-        fill(r.x,r.y+27,r.w,1,if a.preview_focus {0x526486} else {0x303243})
-        text(a.panes[a.focus].pos.name,r.x+11,r.y+6,r.w-88,0xd7dcee)
-        text("×",r.x+r.w-20,r.y+6,15,0xa8b1cb)
-        if a.panes[a.focus].path.starts_with("mtp:/") {
-            text("Copy locally to preview",r.x+20,r.h/2,r.w-39,0x959eb8)
-        } else { Native.visual(rect(r.x+1,r.y+28,r.w-1,r.h-28)) }
+        fill(r.x,r.y+BAR_HEIGHT-1,r.w,1,if a.preview_focus {0x526486} else {0x303243})
+        let right=r.x+r.w-32
         if get("status")=="image" {
             let pct=(Native.preview("scale",0.0,0,0)*100.0).round().to_i32()
-            Native.text("$pct%",r.x+r.w-70,r.y+7,44,2,0x959eb8)
+            let width=Native.measure("$pct%",0)
+            text("$pct%",right-width,center,width,0x959eb8)
+            right-=width+10
         }
+        text(a.panes[a.focus].pos.name,r.x+11,center,right-r.x-11,0xd7dcee)
+        text("×",r.x+r.w-20,center,15,0xa8b1cb)
+        if a.panes[a.focus].path.starts_with("mtp:/") {
+            text("Copy locally to preview",r.x+20,r.h/2,r.w-39,0x959eb8)
+        } else { Native.visual(rect(r.x+1,r.y+BAR_HEIGHT,r.w-1,r.h-BAR_HEIGHT)) }
     }
     if a.drop!="" { Native.fill(dock_box(a.panes[a.to].box,a.drop),0x447cabff) }
     if a.mode!="" && a.mode!="path" { paint_overlay(mut a) }
@@ -209,9 +246,9 @@ priv fn paint(mut a: App) needs { Native } {
         let msg=if a.working { "${get("progress")}    Ctrl+. to cancel" } else { a.notice.clone() }
         let w=std.num.min(Native.width()-24,Native.measure(msg,0)+26)
         let x=(Native.width()-w)/2
-        let y=Native.height()-if a.panes[a.focus].query.text=="" { 44 } else { 65 }
-        Native.panel(rect(x,y,w,30))
-        text(msg,x+13,y+7,w-24,0xd9ddef)
+        let y=Native.height()-if a.panes[a.focus].query.text=="" { 48 } else { 48+BAR_HEIGHT }
+        Native.panel(rect(x,y,w,36))
+        text(msg,x+13,y+18,w-26,0xd9ddef)
     }
     Native.present()
     a.dirty=false

@@ -369,7 +369,7 @@ priv fn action(mut a: App, line: str) needs { Native } {
         a.settings.hidden = !hidden
         refresh_all(mut a,true)
     } else if cmd == "density" {
-        a.settings.row = if row == 22 { 19 } else if row == 19 { 25 } else { 22 }
+        a.settings.row = if row == DEFAULT_ROW { 25 } else if row == 25 { 22 } else if row == 22 { 19 } else { DEFAULT_ROW }
     } else if cmd == "column" {
         if arg=="size" { a.settings.size = !a.settings.size }
         if arg=="date" { a.settings.date = !a.settings.date }

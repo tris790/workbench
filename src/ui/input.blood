@@ -149,7 +149,9 @@ priv fn edit_click(mut e: Edit, box: Rect, x: i32, extend: bool) needs { Native 
     if !extend { e.anchor=at }
 }
 
-priv fn path_box(b: Rect) -> Rect { rect(b.x+10,b.y,b.w-20,27) }
+priv fn path_box(b: Rect) -> Rect { rect(b.x+10,b.y,b.w-20,BAR_HEIGHT) }
+
+priv fn filter_box(b: Rect) -> Rect { rect(b.x+30,b.y+b.h-BAR_HEIGHT,b.w-39,BAR_HEIGHT) }
 
 priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
     let x=e.x
@@ -172,7 +174,8 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
                 if inside(a.choices[i].box,x,y) { a.hot=i;accept(mut a);return }
             }
             if a.mode!="delete" && a.mode!="context" {
-                edit_click(mut a.edit,rect(a.popup.x+12,a.popup.y,a.popup.w-24,30),x,shift)
+                let field = overlay_field(a.popup,a.mode)
+                if inside(field,x,y) { edit_click(mut a.edit,field,x,shift) }
             }
             return
         }
@@ -189,7 +192,7 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
     }
     if a.preview && inside(a.preview_box,x,y) {
         a.preview_focus=true
-        if y<28 { action(mut a,"preview off") }
+        if y<a.preview_box.y+BAR_HEIGHT { action(mut a,"preview off") }
         else if get("status")=="image" {
             if e.clicks==2 { action(mut a,"zoom fit") }
             else { a.drag="pan" }
@@ -209,9 +212,14 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
         let b=a.panes[id].box
         if !inside(b,x,y) { continue }
         a.focus=id
-        if y<b.y+28 {
+        if y<b.y+BAR_HEIGHT {
             if right { overlay(mut a,"palette","") }
             else { a.drag="path" }
+            return
+        }
+        if !right && a.panes[id].query.text!="" && inside(filter_box(b),x,y) {
+            edit_click(mut a.panes[id].query,filter_box(b),x,shift)
+            a.drag="filter"
             return
         }
         let r=list_box(a.panes[id])
@@ -245,7 +253,8 @@ priv fn hover(a: App, e: Input) -> (i32,i32) {
         if !inside(p.box,e.x,e.y) { continue }
         let r=list_box(p)
         if inside(r,e.x,e.y) { return (id.to_i32(),(e.y-r.y+p.pos.offset)/a.settings.row) }
-        return (id.to_i32(),if e.y<p.box.y+28 { -2 } else { -1 })
+        if p.query.text!="" && inside(filter_box(p.box),e.x,e.y) { return (id.to_i32(),-3) }
+        return (id.to_i32(),if e.y<p.box.y+BAR_HEIGHT { -2 } else { -1 })
     }
     (-1,0)
 }
@@ -271,6 +280,8 @@ priv fn motion(mut a: App,e: Input) needs { Native } {
         layout(mut a)
     } else if a.drag=="edit" {
         edit_click(mut a.edit,path_box(b),x,true)
+    } else if a.drag=="filter" {
+        edit_click(mut a.panes[id].query,filter_box(b),x,true)
     } else if a.drag=="scroll" {
         let r=list_box(a.panes[id])
         let h=std.num.max(1,r.h-thumb(a.panes[id],a.settings.row).h)
@@ -305,7 +316,7 @@ priv fn motion(mut a: App,e: Input) needs { Native } {
         let cursor:i32=0
         for pane in a.order {
             let r=a.panes[pane].box
-            if inside(r,x,y) && y<r.y+28 { cursor=1 }
+            if inside(r,x,y) && (y<r.y+BAR_HEIGHT || (a.panes[pane].query.text!="" && inside(filter_box(r),x,y))) { cursor=1 }
         }
         for t in a.tiles {
             if t.axis>0 && inside(divider(t),x,y) { cursor=t.axis+1 }

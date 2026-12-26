@@ -51,7 +51,8 @@ extern service Native {
     fn fill(box: Rect, color: u32) = "host_fill"
     fn panel(box: Rect) = "host_panel"
     fn clip(box: Rect) = "host_clip"
-    fn text(s: [u8], x: i32, y: i32, w: i32, style: i32, color: u32) = "host_text"
+    // Anchor labels at their left edge and vertical center, independent of display scale.
+    fn text(s: [u8], x: i32, center_y: i32, w: i32, style: i32, color: u32) = "host_text"
     fn measure(s: [u8], style: i32) -> i32 = "host_measure"
     fn row(id: u64, index: i32, box: Rect, flags: i32) = "host_row"
     fn icon(name: [u8], file: [u8], box: Rect) = "host_icon"
