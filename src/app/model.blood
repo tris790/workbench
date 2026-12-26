@@ -55,6 +55,7 @@ priv struct App {
     preview_box: Rect = Rect {}
     preview_width: i32 = 0
     showing: str = ""
+    showing_version: str = ""
     mode: str = ""
     edit: Edit = Edit {}
     composition: str = ""

@@ -436,7 +436,7 @@ Metadata browser_metadata(Browser *b, int position) {
         Item *item = b->front->directory->items + id;
         if (atomic_load(&item->ready)) return item->metadata;
     }
-    return (Metadata){0, UINT64_MAX};
+    return (Metadata){.size = UINT64_MAX};
 }
 
 int browser_index(Browser *b, const char *name) {

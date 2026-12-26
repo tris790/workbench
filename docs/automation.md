@@ -29,7 +29,8 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | `preview on`, `preview off`, `preview-width 520` | Show or hide the preview. Width controls the default sidebar (0 for automatic sizing). Use the split divider after docking |
 | `play`, `seek -5`, `zoom 2000`, `zoom fit`, `pan 40 -12` | Control playback, seek in seconds, zoom in percent, pan by pixels |
 | `mkdir NAME`, `new-file NAME`, `rename NAME`, `copy`, `cut`, `paste`, `trash`, `cancel` | File operations on the active pane. Paste targets the displayed directory. Wait after each submitted job |
-| `terminal`, `edit-file`, `compress`, `decompress` | Launch a terminal, edit one file, create a ZIP or extract one archive. Wait for archive jobs |
+| `terminal`, `edit-file`, `quick 0` | Run the first matching configured terminal or editor, or a specific quick action by zero-based index in `quickActions`. Scope and target filters apply |
+| `compress`, `decompress` | Create a ZIP or extract one archive. Wait for archive jobs |
 | `delete`, then `confirm` | Request and confirm permanent deletion. `key Escape` dismisses the prompt |
 | `palette [SEARCH]`, `devices`, `context`, `action 0` | Open commands and menus or invoke a configured action by zero-based index |
 | `places [SEARCH]` | Open quick navigation for the focused pane. Use `wait` to include drives, `state` to read choices and `key Enter` to open the highlighted result |

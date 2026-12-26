@@ -17,6 +17,7 @@
 
 #ifdef _WIN32
 #include "platform/native.h"
+#include "platform/windows_paths.h"
 #else
 #include <dirent.h>
 #include <fcntl.h>
@@ -123,7 +124,7 @@ static bool mtp_item(void *opaque, const char *name, bool directory, uint64_t si
     if (atomic_load(ctx->revision) < 0) return false;
     if (!name || !*name || !strcmp(name, ".") || !strcmp(name, "..") ||
         strchr(name, '/') || strchr(name, '\\')) return true;
-    Item item = {.metadata = {modified, size}, .ready = 1,
+    Item item = {.metadata = {.modified = modified, .size = size}, .ready = 1,
                  .directory = directory, .hidden = name[0] == '.'};
     return append(ctx->directory, name, item);
 }
@@ -145,7 +146,8 @@ struct Reader {
     WIN32_FIND_DATAW data;
     wchar_t *path;
     WIN32_FILE_ATTRIBUTE_DATA initial;
-    bool exists, first;
+    bool exists, first, wsl;
+    uint64_t started, rescan;
     uint64_t checked;
 };
 
@@ -164,6 +166,8 @@ Reader *reader_open(const char *path, Directory *d) {
     Reader *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
     r->search = r->watch = INVALID_HANDLE_VALUE;
+    r->started = SDL_GetTicks();
+    r->wsl = wsl_share(path);
     r->path = native_path(path);
     if (!r->path) {
         SDL_strlcpy(d->error, "Invalid directory path", sizeof d->error);
@@ -195,7 +199,8 @@ Reader *reader_open(const char *path, Directory *d) {
     pattern[n] = 0;
     r->search = FindFirstFileExW(pattern, FindExInfoBasic, &r->data, FindExSearchNameMatch,
                                  NULL, FIND_FIRST_EX_LARGE_FETCH);
-    if (r->search == INVALID_HANDLE_VALUE && GetLastError() == ERROR_INVALID_PARAMETER)
+    if (r->search == INVALID_HANDLE_VALUE && (GetLastError() == ERROR_INVALID_PARAMETER ||
+                                               GetLastError() == ERROR_NOT_SUPPORTED))
         r->search = FindFirstFileExW(pattern, FindExInfoBasic, &r->data, FindExSearchNameMatch, NULL, 0);
     if (r->search == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_NOT_FOUND)
         windows_error(d, GetLastError());
@@ -232,7 +237,7 @@ bool reader_batch(Reader *r, Directory *d, int limit, atomic_int *revision) {
                      .hidden = name[0] == '.' || (flags & FILE_ATTRIBUTE_HIDDEN) != 0,
                      .ready = 1,
                      .metadata = {(int64_t)(ticks / 10000000) - 11644473600LL,
-                                  ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow}};
+                                  ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow, ticks}};
         if (!append(d, name, item)) return false;
     }
     return true;
@@ -244,8 +249,15 @@ void reader_metadata(Reader *r, Directory *d, int id) {
 }
 
 bool reader_changed(Reader *r) {
-    if (r->watch != INVALID_HANDLE_VALUE)
-        return WaitForSingleObject(r->watch, 0) != WAIT_TIMEOUT;
+    if (r->watch != INVALID_HANDLE_VALUE && WaitForSingleObject(r->watch, 0) != WAIT_TIMEOUT)
+        return true;
+    // Linux writers can bypass Windows notifications. Overwriting a file
+    // need not change its parent timestamp either. Back off after slow scans.
+    if (r->wsl) {
+        uint64_t now = SDL_GetTicks();
+        if (!r->rescan) r->rescan = now + SDL_max(3000ULL, (now - r->started) * 4);
+        if (now >= r->rescan) return true;
+    } else if (r->watch != INVALID_HANDLE_VALUE) return false;
     uint64_t now = SDL_GetTicks();
     if (!r->path || now - r->checked < 1000) return false;
     r->checked = now;

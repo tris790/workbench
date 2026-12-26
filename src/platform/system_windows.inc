@@ -49,8 +49,65 @@ static bool check_hr(HRESULT hr, const char *action) {
     return SUCCEEDED(hr) || SDL_SetError("%s (0x%08lx)", action, (unsigned long)hr);
 }
 
+#include "wsl_windows.inc"
+
+// Resolve the two packaged shortcuts without searching the current directory.
+// A full path in the user's settings always wins, including portable installs.
+static const char *windows_program(const char *name, char *path, size_t size) {
+    if (!SDL_strcasecmp(name, "wt.exe")) {
+        const char *local = SDL_getenv("LOCALAPPDATA");
+        if (local && SDL_snprintf(path, size, "%s\\Microsoft\\WindowsApps\\wt.exe", local) < (int)size)
+            return path;
+        SDL_SetError("Cannot locate Windows Terminal. Set its path in quickActions.");
+        return NULL;
+    }
+    if (SDL_strcasecmp(name, "Code.exe")) return name;
+    const char *roots[] = {"LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"};
+    for (size_t i = 0; i < SDL_arraysize(roots); i++) {
+        const char *root = SDL_getenv(roots[i]);
+        if (!root || SDL_snprintf(path, size, "%s%s\\Microsoft VS Code\\Code.exe", root,
+                                  i ? "" : "\\Programs") >= (int)size) continue;
+        SDL_PathInfo info;
+        if (SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE) return path;
+    }
+    SDL_SetError("Install VS Code on Windows or set the full Code.exe path in config.json");
+    return NULL;
+}
+
 bool open_terminal(const char *path, char *error, int capacity) {
-    return launch("wt.exe", (const char *[]){"-d", path}, 2, error, capacity);
+    // Terminal treats semicolons as command separators, even in path arguments.
+    if (!strchr(path, ';') && launch("wt.exe", (const char *[]){"-d", path}, 2, error, capacity))
+        return true;
+    // Windows PowerShell is available without the optional Terminal package.
+    // Set the working directory through Win32, never interpolate it into code.
+    wchar_t exe[MAX_PATH];
+    static const wchar_t suffix[] = L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+    UINT n = GetSystemDirectoryW(exe, SDL_arraysize(exe));
+    if (!n || n + SDL_arraysize(suffix) > SDL_arraysize(exe))
+        return result(SDL_SetError("Cannot find PowerShell"), error, capacity);
+    wcscpy(exe + n, suffix);
+    wchar_t *folder = native_path(path);
+    STARTUPINFOW startup = {.cb = sizeof startup};
+    PROCESS_INFORMATION process;
+    bool ok = folder && CreateProcessW(exe, NULL, NULL, NULL, FALSE, CREATE_NEW_CONSOLE,
+                                       NULL, folder, &startup, &process);
+    free(folder);
+    if (ok) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    } else SDL_SetError("Could not open a terminal here");
+    return result(ok, error, capacity);
+}
+
+bool open_with(const char *path, char *error, int capacity) {
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    wchar_t *file = native_path(path);
+    OPENASINFO info = {.pcszFile = file, .oaifInFlags = OAIF_EXEC};
+    HRESULT hr = file ? SHOpenWithDialog(NULL, &info) : E_INVALIDARG;
+    free(file);
+    if (SUCCEEDED(init)) CoUninitialize();
+    return result(hr == HRESULT_FROM_WIN32(ERROR_CANCELLED) || check_hr(hr, "Cannot choose application"),
+                  error, capacity);
 }
 
 // Windows Terminal's execution alias need not contain any icon resources.
@@ -68,7 +125,10 @@ SDL_Surface *application_icon(bool terminal, const char *editor, char **file) {
         }
     }
     if (!info.hIcon) {
-        wchar_t *exe = native_path(terminal ? "wt.exe" : *editor ? editor : "notepad.exe");
+        char program[4096];
+        const char *name = windows_program(terminal ? "wt.exe" : *editor ? editor : "notepad.exe",
+                                           program, sizeof program);
+        wchar_t *exe = name ? native_path(name) : NULL;
         wchar_t path[32768];
         DWORD n = exe ? SearchPathW(NULL, exe, L".exe", SDL_arraysize(path), path, NULL) : 0;
         if (n && n < SDL_arraysize(path))
@@ -221,6 +281,7 @@ static void mounted(Devices *dev) {
             capacity(d, total.QuadPart, available.QuadPart, 1);
     }
     if (changed) SetThreadErrorMode(mode, NULL);
+    wsl_devices(dev);
 }
 
 #include "mtp_windows.inc"

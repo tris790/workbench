@@ -3,6 +3,11 @@ namespace workbench
 priv fn sync_preview(mut a: App) needs { Native } {
     let p=a.panes[a.focus]
     let path=if a.preview && p.pos.name!="" && !p.path.starts_with("mtp:/") { current(p) } else { "" }
+    let version=if a.windows && path!="" { fetch("version",a.focus,p.pos.index) } else { "" }
+    if path==a.showing && version!=a.showing_version {
+        let _=Native.send("refresh","")
+    }
+    a.showing_version=move version
     if path!=a.showing {
         let _=Native.send("preview",path)
         a.showing=move path

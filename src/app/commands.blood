@@ -133,6 +133,7 @@ priv fn choices(mut a: App) needs { Native } {
     let p = a.focus
     let target = target_type(a.panes[p])
     let remote = a.panes[p].path.starts_with("mtp:/")
+    let distro = wsl_distro(a.panes[p].path,a.windows)
     let items: Vec<Choice> = []
     if places {
         let pins: Vec<Choice> = []
@@ -148,13 +149,26 @@ priv fn choices(mut a: App) needs { Native } {
         else { ["open","rename","-","copy","cut","trash","-","copy-path"] }
         for cmd in actions {
             if cmd == "-" { items.push(Choice {label:"",cmd:"-"}) }
-            if cmd == "open" { items.push(Choice {label:"Open",cmd:"open",hint:"Enter"}) }
+            if cmd == "open" {
+                items.push(Choice {label:"Open",cmd:"open",hint:"Enter"})
+                if a.windows && target=="file" && !remote {
+                    items.push(Choice {label:"Open with…",cmd:"open-with"})
+                }
+            }
+            if cmd=="trash" && distro!="" {
+                items.push(Choice {label:"Delete permanently…",cmd:"delete",hint:"Shift+Delete"})
+                continue
+            }
             for c in a.commands {
                 if c.cmd == cmd { items.push(c.clone()) }
             }
         }
+        if distro!="" && target!="multiple" {
+            items.push(Choice {label:"Copy Linux path",cmd:"linux-path"})
+        }
     } else if a.mode == "palette" {
         for c in a.commands {
+            if distro!="" && c.cmd=="trash" { continue }
             if remote && (c.cmd is "cut" | "trash" | "rename" | "delete" | "mkdir" | "new-file") { continue }
             let item = c.clone()
             if item.cmd == "density" { item.hint = "${a.settings.row} px" }
@@ -168,14 +182,12 @@ priv fn choices(mut a: App) needs { Native } {
         }
     }
     if menu && !remote {
-        items.push(Choice {label:"Terminal",cmd:"terminal",tool:"Terminal"})
-        if target == "file" {
-            items.push(Choice {label:"Editor",cmd:"edit-file",tool:"Editor",icon:a.settings.editor.clone()})
-        }
-        if target == "file" && fetch("archive",p,a.panes[p].pos.index) == "yes" {
-            items.push(Choice {label:"Decompress",cmd:"decompress",tool:"Extract"})
-        } else {
-            items.push(Choice {label:"Compress",cmd:"compress",tool:"Compress"})
+        let archive = target=="file" && fetch("archive",p,a.panes[p].pos.index)=="yes"
+        for i in 0..a.settings.quick.len() {
+            let item=a.settings.quick[i]
+            if quick_matches(item,target,distro,archive) {
+                items.push(quick_choice(item,i,a.settings.editor))
+            }
         }
     }
     if !menu {
@@ -186,7 +198,7 @@ priv fn choices(mut a: App) needs { Native } {
     if !remote && (menu || a.mode=="palette") {
         for i in 0..a.settings.shortcuts.len() {
             let item = a.settings.shortcuts[i]
-            if item.targets.contains(target) {
+            if shortcut_matches(item,target,distro) {
                 items.push(Choice {label:item.name.clone(),cmd:"action $i",icon:item.icon.clone(),tool:"Custom"})
             }
         }
@@ -240,7 +252,12 @@ priv fn normalize(path: str, windows: bool) -> str {
         if (c>='A' && c<='Z') || (c>='a' && c<='z') { return "$path/" }
     }
     let clean=path.replace("\\","/")
-    if clean.starts_with("//?/UNC/") { return "//${clean[8..clean.len()]}" }
+    if clean.starts_with("//?/") {
+        if clean.len()>=8 && clean.is_char_boundary(8) && std.text.ascii_lower_str(clean[4..8].clone())=="unc/" {
+            return "//${clean[8..clean.len()]}"
+        }
+        if clean.len()>=7 && clean.byte(5)==':' && clean.byte(6)=='/' { return clean[4..clean.len()].clone() }
+    }
     clean
 }
 
@@ -253,6 +270,10 @@ priv fn browse_to(mut a: App, dest: str) needs { Native } {
     if dest == "" || dest.contains("\0") { reject(mut a,"Enter a path"); return }
     let input = normalize(dest,a.windows)
     if a.windows && input.starts_with("//") && (root_of(input)=="/" || root_of(input).ends_with("/")) {
+        if std.text.ascii_lower_str(input) is "//wsl.localhost" | "//wsl.localhost/" | r"//wsl$" | r"//wsl$/" {
+            overlay(mut a,"devices","WSL")
+            return
+        }
         reject(mut a,r"Enter a network path including the share, such as \\server\share")
         return
     }
@@ -268,7 +289,7 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
         reject(mut a,"Phone storage supports file transfers only")
         return
     }
-    if op == "delete" && a.mode != "delete" {
+    if (op == "delete" && a.mode != "delete") || (op=="trash" && wsl_distro(folder,a.windows)!="") {
         if n > 0 { overlay(mut a,"delete","") }
         else { reject(mut a,"Select items to delete") }
         return
@@ -304,28 +325,96 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
     }
 }
 
-priv fn custom_action(mut a: App, index: u64) needs { Native } {
-    if index >= a.settings.shortcuts.len() { reject(mut a,"Unknown action");return }
-    let item = a.settings.shortcuts[index].clone()
-    let path = current(a.panes[a.focus])
-    let folder = a.panes[a.focus].path.clone()
-    if folder.starts_with("mtp:/") || !item.targets.contains(target_type(a.panes[a.focus])) { reject(mut a,"Action unavailable here");return }
+// Expand only the template. A directory name can itself contain "{path}".
+priv fn expand_arg(arg: str, dir: str, path: str) -> str {
+    let parts=arg.split("{dir}")
+    let out=""
+    for i in 0..parts.len() {
+        if i>0 { out.push(dir) }
+        out.push(parts[i].replace("{path}",path))
+    }
+    out
+}
+
+priv fn shortcut_matches(item: Shortcut, target: str, distro: str) -> bool {
+    item.targets.contains(target) && (distro!="" || (!item.wsl && item.scope!="wsl")) &&
+        (distro=="" || item.scope!="local")
+}
+
+priv fn quick_matches(item: Shortcut, target: str, distro: str, archive: bool) -> bool {
+    shortcut_matches(item,target,distro) && (item.command!="compress" || !archive) &&
+        (item.command!="decompress" || archive)
+}
+
+priv fn quick_choice(item: Shortcut, i: u64, editor: str) -> Choice {
+    let tool=if item.icon!="" { "Custom" } else {
+        match item.command {
+            "terminal" => "Terminal", "edit-file" => "Editor",
+            "compress" => "Compress", "decompress" => "Extract", _ => "Custom"
+        }
+    }
+    let icon=if tool=="Editor" { if item.exe!="" { item.exe.clone() } else { editor.clone() } }
+        else { item.icon.clone() }
+    Choice {label:item.name.clone(),cmd:"quick $i",icon,tool}
+}
+
+priv fn wsl_args(distro: str, dir: str, exe: str) -> Vec<str> {
+    ["--distribution",distro.clone(),"--cd",app_path(dir,true,true),"--exec",exe.clone()]
+}
+
+priv fn shortcut_arg(arg: str, item: Shortcut, folder: str, path: str, distro: str, windows: bool) -> str {
+    let value=if distro!="" && arg=="{wslUri}" { wsl_uri(distro,app_path(path,true,true)) }
+        else if distro!="" && arg=="{linuxPath}" { app_path(path,true,true) }
+        else if distro!="" && arg=="{distro}" { distro.clone() }
+        else { expand_arg(arg,app_path(folder,windows,item.wsl),app_path(path,windows,item.wsl)) }
+    // Windows Terminal splits unescaped semicolons even inside a quoted argument.
+    if windows && !item.wsl && std.text.ascii_lower_str(leaf(item.exe.replace("\\","/")))=="wt.exe" {
+        return value.replace(";",r"\;")
+    }
+    value
+}
+
+priv fn run_shortcut(mut a: App, item: Shortcut) needs { Native } {
+    let pane=a.panes[a.focus]
+    let target=target_type(pane)
+    let folder=pane.path.clone()
+    let distro=wsl_distro(folder,a.windows)
+    if folder.starts_with("mtp:/") || !shortcut_matches(item,target,distro) {
+        reject(mut a,"Action unavailable here")
+        return
+    }
+    let path=if item.command=="terminal" && target!="folder" { folder.clone() } else { current(pane) }
+    if item.exe=="" {
+        if item.command is "compress" | "decompress" { do_file(mut a,item.command,"");return }
+        let native=app_path(path,a.windows,false)
+        if item.command=="edit-file" && a.settings.editor!="" {
+            let _=Native.send("arg",native)
+            let _=Native.send("launch",a.settings.editor)
+        } else { let _=Native.send(item.command,native) }
+        return
+    }
     let count=Native.picks(a.focus)
     if count>256 && item.args.contains("{paths}") { reject(mut a,"Select at most 256 items to launch");return }
-    let args:Vec<str>=[]
+    let args:Vec<str>=if item.wsl { wsl_args(distro,folder,item.exe) } else { [] }
     for arg in item.args {
         if arg == "{paths}" {
             for i in 0..count.to_u64() {
                 let selected=fetch("selected",a.focus,i.to_i32())
                 if selected=="" { reject(mut a,"Selection changed");return }
-                args.push(move selected)
+                args.push(shortcut_arg("{path}",item,folder,selected,distro,a.windows))
             }
+        } else if arg=="{wslExe}" && distro!="" {
+            let exe=get("wsl-exe")
+            if exe=="" { reject(mut a,"Cannot locate wsl.exe");return }
+            args.push(move exe)
         } else {
-            args.push(arg.replace("{dir}",folder).replace("{path}",path))
+            args.push(shortcut_arg(arg,item,folder,path,distro,a.windows))
         }
     }
+    let program=if item.wsl { get("wsl-exe") } else { item.exe.clone() }
+    if program=="" { reject(mut a,"Cannot locate wsl.exe");return }
     for value in args { let _=Native.send("arg",value) }
-    let _ = Native.send("launch",item.exe)
+    let _=Native.send("launch",program)
 }
 
 priv fn refresh_all(mut a: App, clear: bool) needs { Native } {
@@ -402,17 +491,30 @@ priv fn action(mut a: App, line: str) needs { Native } {
         a.panes[id].pos.anchor = 0
         pick(mut a.panes[id],count-1,true,false,0)
     } else if cmd == "clear" || cmd == "all" { pick(mut a.panes[id],-1,false,false,row) }
-    else if cmd == "terminal" || cmd == "edit-file" {
-        let target = target_type(a.panes[id])
-        if a.panes[id].path.starts_with("mtp:/") || (cmd == "edit-file" && target != "file") {
+    else if cmd=="linux-path" || cmd=="open-with" {
+        let folder=a.panes[id].path.clone()
+        let target=target_type(a.panes[id])
+        if !a.windows || folder.starts_with("mtp:/") || (cmd=="linux-path" && wsl_distro(folder,true)=="") ||
+            target=="multiple" || (cmd=="open-with" && target!="file") {
             reject(mut a,"Action unavailable here")
-            return
+        } else if cmd=="open-with" { let _=Native.send("open-with",dest) }
+        else if Native.send("clipboard",app_path(dest,true,true)) { notify(mut a,"Linux path copied") }
+        else { reject(mut a,"Could not copy Linux path") }
+    }
+    else if cmd is "terminal" | "edit-file" | "quick" {
+        let target=target_type(a.panes[id])
+        let distro=wsl_distro(a.panes[id].path,a.windows)
+        let archive=target=="file" && fetch("archive",id,i)=="yes"
+        let at=std.num.parse_u64(arg) ?? std.u64.MAX
+        for j in 0..a.settings.quick.len() {
+            let item=a.settings.quick[j].clone()
+            let selected=if cmd=="quick" { j==at } else { item.command==cmd }
+            if selected && quick_matches(item,target,distro,archive) {
+                run_shortcut(mut a,item)
+                return
+            }
         }
-        let path = if cmd == "terminal" && target != "folder" { a.panes[id].path.clone() } else { current(a.panes[id]) }
-        if cmd == "edit-file" && a.settings.editor != "" {
-            let _ = Native.send("arg",path)
-            let _ = Native.send("launch",a.settings.editor)
-        } else { let _ = Native.send(cmd,path) }
+        reject(mut a,"Quick action unavailable here")
     }
     else if cmd is "compress" | "decompress" | "copy" | "cut" | "copy-path" | "paste" | "mkdir" | "new-file" | "rename" | "trash" | "delete" {
         do_file(mut a,cmd,arg)
@@ -420,7 +522,12 @@ priv fn action(mut a: App, line: str) needs { Native } {
     else if cmd == "config" {
         if !Native.send("config",a.settings.editor) { reject(mut a,"Could not start the text editor") }
     }
-    else if cmd == "action" { custom_action(mut a,std.num.parse_u64(arg) ?? std.u64.MAX) }
+    else if cmd == "action" {
+        let at=std.num.parse_u64(arg) ?? std.u64.MAX
+        if at>=a.settings.shortcuts.len() { reject(mut a,"Unknown action");return }
+        let item=a.settings.shortcuts[at].clone()
+        run_shortcut(mut a,item)
+    }
     else if cmd == "locked" { notify(mut a,"Unlock or mount the device, then try again") }
     else if cmd == "next" || cmd == "previous" || cmd == "focus" {
         let pos = std.num.parse_u64(arg) ?? 0
@@ -476,4 +583,36 @@ priv fn action(mut a: App, line: str) needs { Native } {
         request(mut a.panes[id],hidden,false)
     } else if cmd == "quit" { a.running = false }
     else { reject(mut a,"Unknown command · $cmd") }
+}
+
+test "WSL apps run in the pane distro with literal Linux arguments" {
+    let dir="//wsl.localhost/Dev Linux/home/{path} & work"
+    assert wsl_args(wsl_distro(dir,true),dir,"/usr/bin/editor")==["--distribution","Dev Linux","--cd","/home/{path} & work","--exec","/usr/bin/editor"]
+    assert expand_arg("{dir}/{path}","/{path}","a b")=="/{path}/a b"
+    let .Ok(settings)=try parse_settings(r#"{"actions":[{"name":"Linux","executable":"kate","wsl":true},{"name":"Host","executable":"notepad.exe"}]}"#) else { assert false;return }
+    assert settings.shortcuts[0].wsl && !settings.shortcuts[1].wsl
+}
+
+test "quick actions can be removed, reordered and scoped without changing custom action indices" {
+    let .Ok(legacy)=try parse_settings("{}") else { assert false;return }
+    let .Ok(empty)=try parse_settings(r#"{"quickActions":[]}"#) else { assert false;return }
+    assert !legacy.has_quick && empty.has_quick && empty.quick.is_empty()
+    let .Ok(cfg)=try parse_settings(r#"{"quickActions":[
+        {"name":"Unpack","command":"decompress"},
+        {"name":"Shell","command":"terminal","scope":"wsl","executable":"C:/Apps/WT.exe"},
+        {"name":"Write","command":"edit-file","scope":"local"}
+    ],"actions":[{"name":"Other","executable":"app"}]}"#) else { assert false;return }
+    assert cfg.quick.len()==3 && cfg.shortcuts.len()==1 && cfg.shortcuts[0].name=="Other"
+    assert quick_matches(cfg.quick[0],"file","Ubuntu",true)
+    assert !quick_matches(cfg.quick[0],"file","Ubuntu",false)
+    let shell=cfg.quick[1]
+    assert quick_choice(shell,1,"").cmd=="quick 1"
+    assert quick_matches(shell,"folder","Ubuntu",false) && !quick_matches(shell,"folder","",false)
+    assert quick_matches(cfg.quick[2],"file","",false) && !quick_matches(cfg.quick[2],"file","Ubuntu",false)
+    assert !quick_matches(cfg.quick[2],"folder","",false)
+    let dir="//wsl.localhost/Ubuntu/home/sam"
+    let path=join(dir,"My; site")
+    assert shortcut_arg("{linuxPath}",shell,dir,path,"Ubuntu",true)==r"/home/sam/My\; site"
+    assert shortcut_arg("{distro}",shell,dir,path,"Ubuntu",true)=="Ubuntu"
+    assert shortcut_arg("{wslUri}",shell,dir,path,"Ubuntu",true)=="vscode-remote://wsl+Ubuntu/home/sam/My%3B%20site"
 }

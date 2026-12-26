@@ -6,7 +6,11 @@ See the [user guide](docs/usage.md) for shortcuts, file transfers and custom act
 
 ## Install
 
-Clone the repository and run the installer from its root as your normal user. The first install needs internet access.
+**Windows x64** — Extract the complete `workbench-windows-x64.zip` and run `Workbench\install.cmd` to install or update for your account. The package works offline without WSL, MSYS2, MinGW or a compiler. For portable use, open `Workbench\workbench.exe` directly. See [Windows installation and optional WSL support](docs/windows.md).
+
+### Install from source
+
+Clone the repository and run the installer from its root as your normal user. The first source install needs internet access.
 
 ```sh
 git clone https://github.com/tris790/workbench.git

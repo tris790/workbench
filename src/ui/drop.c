@@ -1,6 +1,9 @@
 #include "bridge.h"
 #include "platform/jobs.h"
 #include <string.h>
+#ifdef _WIN32
+#include "platform/windows_paths.h"
+#endif
 
 // SDL owns the event strings. Accumulate one bounded, NUL-separated batch.
 // Hand the storage to the worker only after the entire drop arrived.
@@ -70,9 +73,17 @@ static void append(const char *path) {
         drop.list = list;
         drop.capacity = capacity;
     }
-    memcpy(drop.list->paths + drop.used, path, len);
-    drop.used += len;
-    drop.list->paths[drop.used++] = 0;
+    char *entry = drop.list->paths + drop.used;
+    memcpy(entry, path, len);
+    entry[len] = 0;
+#ifdef _WIN32
+    if (!windows_drop_path(entry)) {
+        drop.error = "Drop files or folders below a drive or share root";
+        return;
+    }
+    len = strlen(entry);
+#endif
+    drop.used += len + 1;
     ++drop.count;
 }
 

@@ -36,9 +36,13 @@ $(APP): $(OBJECTS) $(BUILD)/core.a $(RESOURCES)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 ifeq ($(WINDOWS),1)
+all: $(BUILD)/workbench2.exe
+$(BUILD)/workbench2.exe: scripts/windows/launcher.c
+	@mkdir -p $(@D)
+	$(CC) -O2 -Wall -Wextra -fuse-ld=lld $< -ladvapi32 -o $@
 ifeq ($(MSYSTEM),UCRT64)
 all: $(BUILD)/.runtime
-$(BUILD)/.runtime: $(APP) scripts/windows/runtime.sh
+$(BUILD)/.runtime: $(APP) $(BUILD)/workbench2.exe scripts/windows/runtime.sh
 	bash scripts/windows/runtime.sh "$(BUILD)" runtime
 	touch "$@"
 endif

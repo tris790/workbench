@@ -19,9 +19,19 @@ static bool result(bool ok, char *error, int capacity) {
     return ok;
 }
 
+#ifdef _WIN32
+static const char *windows_program(const char *name, char *path, size_t size);
+#endif
+
 bool launch(const char *executable, const char **args, int count, char *error, int capacity) {
     if (!executable || !*executable || count < 0)
         return result(SDL_SetError("Invalid launch command"), error, capacity);
+#ifdef _WIN32
+    bool terminal = !SDL_strcasecmp(executable, "wt.exe");
+    char program[4096];
+    executable = windows_program(executable, program, sizeof program);
+    if (!executable) return result(false, error, capacity);
+#endif
     const char **argv = calloc((size_t)count + 2, sizeof(*argv));
     if (!argv) return result(SDL_OutOfMemory(), error, capacity);
     argv[0] = executable;
@@ -36,7 +46,9 @@ bool launch(const char *executable, const char **args, int count, char *error, i
     if (p) SDL_DestroyProcess(p);
     SDL_DestroyProperties(props);
     free(argv);
-#ifdef __linux__
+#ifdef _WIN32
+    if (!ok && terminal) SDL_SetError("Check Windows Terminal and its wt.exe app execution alias");
+#elif defined(__linux__)
     // SDL's background launcher can report a PID pipe error for a missing executable.
     if (!ok) {
         g_autofree char *program = g_find_program_in_path(executable);

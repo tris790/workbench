@@ -19,5 +19,24 @@
     { "name": "Documents" }
   ],
   "keys": {},
+  "quickActions": [
+    { "name": "Terminal", "command": "terminal", "scope": "local" },
+    {
+      "name": "Terminal", "command": "terminal", "scope": "wsl",
+      "executable": "wt.exe",
+      "arguments": ["new-tab", "{wslExe}", "--distribution", "{distro}", "--cd", "{linuxPath}"]
+    },
+    { "name": "Editor", "command": "edit-file", "scope": "local", "targets": ["file"] },
+    {
+      "name": "Editor", "command": "edit-file", "scope": "wsl", "targets": ["file"],
+      "executable": "Code.exe", "arguments": ["--file-uri", "{wslUri}"]
+    },
+    {
+      "name": "Editor", "command": "edit-file", "scope": "wsl", "targets": ["folder", "current"],
+      "executable": "Code.exe", "arguments": ["--folder-uri", "{wslUri}"]
+    },
+    { "name": "Compress", "command": "compress" },
+    { "name": "Decompress", "command": "decompress" }
+  ],
   "actions": []
 }

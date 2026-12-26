@@ -17,7 +17,7 @@ The [architecture proposal](../assets/design/architecture.md) covers implementat
 - Use SDL3 and SDL3_ttf for rendering and input. Keep reusable core, application logic, platform adapters, browsing, preview and UI separate.
 - Keep tests focused. Support live config reload and one script flag for controlling the same actions used by the UI.
 - Support one-command source installs for Linux and Windows. Register Workbench with its icon in the application launcher or Start menu, create settings and remove recognized legacy registrations without deleting user data.
-- Link source installs on Linux and Windows to the checkout so the terminal command and desktop launcher use the latest build without reinstalling. Keep portable archives independent.
+- Link source installs on Linux and Windows to the checkout so the terminal command and desktop launcher use the latest build without reinstalling. Keep portable archives independent. Support offline Windows install and updates from the bundled ZIP without WSL, MSYS2 or MinGW on the host.
 - Install a complete per-user config on first launch in the XDG config folder on Linux or Roaming AppData on Windows. Preserve existing files. Open it from the command palette or Ctrl+, in a text editor regardless of the JSON association.
 
 ## Performance
@@ -49,7 +49,7 @@ The [architecture proposal](../assets/design/architecture.md) covers implementat
 - Lightly highlight the drop zone while dragging. Drop on another pane's center to swap or an edge to dock. Escape cancels.
 - Highlight the hovered folder name in the path and show the same hand cursor as the quick navigation button. Click a name to navigate there, or click a slash or empty space to edit the full path. Support select all, copy, cut, paste, selection, Ctrl+Arrow word movement, Enter to navigate and Escape to cancel.
 - Open a compact popup from each pane's button or Alt+P. Show configurable Places and live Devices with total capacity centered beneath each device icon, usage bars and free space when available. Navigate only the invoking pane.
-- Accept Windows UNC shares and mapped drives directly in the path bar without discovery. Support parent, back, forward, home and refresh. Keep temporary search locations out of navigation history.
+- Accept Windows UNC shares and mapped drives directly in the path bar without discovery. Integrate optional WSL distributions with Devices, refresh, file transfers, Explorer and context menus. Launch apps in the chosen environment with its path format. Support parent, back, forward, home and refresh. Keep temporary search locations out of navigation history.
 - Use a searchable command palette for configuration, advanced options, layout, columns, sorting, navigation, drives and devices.
 
 ## Fuzzy search
@@ -70,7 +70,7 @@ The [architecture proposal](../assets/design/architecture.md) covers implementat
 - Padding, the side strip beside every row and space below the list always target the current folder, even when every row is occupied.
 - Offer New Directory (Ctrl+Shift+N), New File (Ctrl+N), Paste, Copy Path and current-folder shortcuts in empty space. Never target the neighboring file there.
 - For entries, include Copy, Cut, Delete and Copy Path as appropriate. Folders can also offer Open.
-- Default local menu icons to Terminal, Editor for a single file, and exactly one archive action. Show Decompress for a single archive and Compress otherwise. Use gold 16px folder icons labeled ZIP and stacked UN/ZIP. Use installed terminal and editor icons with generic fallbacks. Never bundle third-party app icons.
+- Prefill removable, editable quickActions in config.json with Terminal, Editor for a single local file, and one archive action. In WSL panes open Windows Terminal in the matching distro and directory, and host VS Code with the WSL extension for a file or folder. Omit a separate Open in WSL command. Show Decompress for a single archive and Compress otherwise. Use gold 16px folder icons labeled ZIP and stacked UN/ZIP. Use installed terminal and editor icons with generic fallbacks. Never bundle third-party app icons.
 - Read custom icon paths, executable paths, arguments and applicable targets from user configuration. Launch apps such as VS Code only on request.
 - Support range selection, individual toggles, select all and bulk copy, cut, paste, move and delete across large nested trees. Drag files between panes and to or from other apps on Linux, Windows and macOS.
 - Keep jobs cancellable and report failures. After two seconds show the running action and a progress bar. Animate it when the total is unknown. Avoid silent overwrites, copying a folder into itself and recursively following symlinks.

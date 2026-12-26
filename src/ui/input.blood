@@ -525,7 +525,14 @@ test "file drops follow the visible pane under the pointer, excluding previews a
     assert file_target(a,Input {x:5,y:40})==.Some(1)
     assert file_target(a,Input {x:100,y:300}).is_none()
     assert file_target(a,Input {x:100,y:350}).is_none()
-    a.panes[1].path="/a"
+    a.windows=true
+    a.panes[0].path="C:/Downloads"
+    a.panes[1].path="//wsl.localhost/Debian/home"
+    assert file_target(a,Input {x:50,y:55})==.Some(1)
+    a.drag_source=1
+    assert file_target(a,Input {x:50,y:350})==.Some(0)
+    a.drag_source=0
+    a.panes[1].path=a.panes[0].path.clone()
     assert file_target(a,Input {x:50,y:55}).is_none()
     a.drag="incoming"
     assert file_target(a,Input {x:50,y:55})==.Some(1)

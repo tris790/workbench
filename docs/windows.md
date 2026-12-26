@@ -1,8 +1,46 @@
 # Workbench on Windows x64
 
-Run `.\install.cmd` from the repository root to build and install Workbench for your Windows account. The installer uses MSYS2 UCRT64, bundles the runtime DLLs and adds Workbench to the Start menu. The Start menu and `workbench2` in a new Command Prompt or PowerShell window use this checkout’s executable. Close the app before rebuilding with `make` in UCRT64. Reinstall if you move the checkout.
+## Install or update on Windows
 
-For a portable copy, extract the entire `workbench-windows-x64.zip` and launch `Workbench/workbench.exe`. Keep the DLLs and `assets` beside the executable. The archive is unsigned. The Windows build has been cross-compiled and its import tables checked on Linux. Native Windows playback, USB, phones and filesystem behavior still need testing on real hardware.
+Extract the entire `workbench-windows-x64.zip` into a fresh folder. Run **Workbench\install.cmd** as your normal user. This offline installer uses Windows PowerShell and includes the app, fonts and runtime DLLs. WSL, MSYS2, MinGW, Git, WinGet and Windows Terminal are optional. The ZIP is unsigned. The installer checks file integrity against the included manifest, which does not authenticate the publisher.
+
+Open Workbench from Start, type `workbench2` in a new terminal or choose **Open in Workbench** on a folder or folder background in Explorer. Look under **Show more options** if necessary. The command leaves the default folder association unchanged. The executable runs from `%LOCALAPPDATA%\Programs\Workbench2\runtime`.
+
+To update, close Workbench, extract the new ZIP separately and run its installer. It stages the replacement files together, restores the previous runtime if registration fails and preserves the settings and layout under `%APPDATA%\workbench2`. Updates are manual.
+
+For portable use, launch **Workbench\workbench.exe** directly from the extracted folder. Keep the DLLs and `assets` beside it. The separate `workbench2.exe` is the installed command launcher.
+
+## Optional WSL integration
+
+Press **Alt+P** or **Alt+D** and choose a **WSL** distribution. Workbench reads per-user registrations without starting distributions during discovery. Press **Ctrl+L** to enter `\\wsl.localhost\Ubuntu\home` or `\\wsl$\Debian\home` directly. Use the installed distribution name. Inside that share, `/etc` opens its Linux directory and Parent stops at the distribution root. With Windows interoperability and PATH sharing enabled, `workbench2.exe .` also opens the host app from a WSL terminal.
+
+| Action | Behavior |
+| --- | --- |
+| Enter on a file | Uses the Windows association. **Open with…** shows the Windows app picker. |
+| Terminal | In WSL, opens a Windows Terminal tab using the pane’s distribution. A selected folder becomes the working directory. For files or empty space, it starts in the pane directory. Local folders use Windows Terminal with a Windows PowerShell fallback. |
+| Editor | In WSL, opens the selected file, folder or current directory in Windows VS Code through the WSL extension. Local files use the configured editor or Notepad. |
+| Copy path | Copies a native Windows path. **Copy Linux path** gives the path inside the distribution for one entry or the current folder. |
+| Drag and drop | Copies files and folders between panes. Explorer and other apps can exchange Windows file drops, including WSL UNC paths. The receiving app must accept those paths. |
+| Delete in WSL | Asks for confirmation before permanent deletion. There is no Windows Recycle Bin fallback for these shares. |
+
+Workbench checks for Linux-side edits in the background even when Windows misses a notification. Small directories are rechecked about every three seconds. Slow scans back off. Press **F5** to refresh immediately. Windows access permissions and naming restrictions apply. Recursive copies reject reparse points including symlinks.
+
+### Set up the WSL shortcuts
+
+Install [Windows Terminal](https://learn.microsoft.com/en-us/windows/terminal/install) on Windows and enable its `wt.exe` app execution alias. For **Editor**, install [VS Code on Windows and its WSL extension](https://code.visualstudio.com/docs/remote/wsl). No SSH configuration is needed. VS Code sets up its server inside the distribution on first connection. These shortcuts are optional for browsing and copying files.
+
+Press **Ctrl+,** to edit `%APPDATA%\workbench2\config.json`. The `quickActions` list controls the icon row. For a portable VS Code installation, change `executable` in both WSL Editor entries to the full path, for example `"D:/Tools/VS Code/Code.exe"`. Keep `--file-uri` for files and `--folder-uri` for folders. If an older config omits the list, copy it from the bundled `config.example.json` to customize it. Set `"quickActions": []` to remove all default icons.
+
+An action with `"scope": "wsl"` appears in WSL panes and launches on Windows by default. The following placeholders each occupy one argument.
+
+| Argument | Example for Ubuntu |
+| --- | --- |
+| `{wslExe}` | `C:\Windows\System32\wsl.exe` |
+| `{distro}` | `Ubuntu` |
+| `{linuxPath}` | `/home/sam/My site` |
+| `{wslUri}` | `vscode-remote://wsl+Ubuntu/home/sam/My%20site` |
+
+Use `"wsl": true` only for an executable installed inside the distribution. This runs it through `wsl.exe --distribution … --cd … --exec …` with the pane as its working directory. The placeholders `{path}`, `{dir}` and `{paths}` use Linux paths in this case. Windows applications receive Windows paths for those placeholders. Workbench passes arguments directly without shell expansion.
 
 ## Network folders
 
@@ -30,7 +68,13 @@ $app.StandardInput.Close()
 $app.WaitForExit()
 ```
 
+## Windows smoke test
+
+From the checkout, run `.\scripts\windows\test-host.ps1 -Exe .\Workbench\workbench.exe` against the extracted package. Add `-WslFolder '\\wsl.localhost\Ubuntu\tmp'` to exercise both filesystems. The test restricts the app's PATH to Windows directories, uses temporary settings and checks pane dragging, menus, external changes, selection and copy back. Also test an Explorer drop in each direction and launch each handler interactively. Native Windows and WSL behavior still need testing on real hardware.
+
 ## Build locally
+
+The repository's `.\install.cmd` is the **source** installer. It uses MSYS2 UCRT64 and registers this checkout's build. Close the app before rebuilding and reinstall if the checkout moves.
 
 Use the **UCRT64** terminal from [MSYS2](https://www.msys2.org/docs/environments/). Install [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) and its matching standard library using the [Blood Windows instructions](https://github.com/anomalyco/blood/blob/v0.0.23/docs/windows-bootstrap.md). Keep the source checkout on a local drive with LF line endings.
 

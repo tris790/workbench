@@ -56,7 +56,7 @@ static SDL_Semaphore *ack, *stop_monitor;
 static SDL_Thread *monitor_thread;
 static char *layout_path, *initial_layout;
 static void *pending_layout;
-static char *settings, *config_path, *line, *home, *cwd, *clipboard;
+static char *settings, *defaults, *config_path, *line, *home, *cwd, *clipboard;
 static bool config_ready, opening_editor;
 static const char *downloads, *pictures, *documents;
 typedef struct {
@@ -148,6 +148,9 @@ static void flush_layout(void) {
 
 static int SDLCALL monitor(void *unused) {
     (void)unused;
+    char *example = joined(SDL_GetBasePath(), "config.example.json");
+    defaults = example ? SDL_LoadFile(example, NULL) : NULL;
+    SDL_free(example);
     if (!ensure_config())
         publish(NOTICE, SDL_strdup("Could not create config.json · check the configuration folder"));
     SDL_PathInfo layout_info;
@@ -303,6 +306,7 @@ void services_stop(void) {
     SDL_free(layout_path);
     SDL_free(mounted);
     SDL_free(settings);
+    SDL_free(defaults);
     SDL_free(line);
     SDL_free(clipboard);
     SDL_free(cwd);
@@ -362,28 +366,50 @@ static int SDLCALL edit_config(void *data) {
 typedef struct {
     char *exe, **args;
     int n;
-    bool default_app, terminal, editor;
+    enum { PROGRAM, DEFAULT_APP, TERMINAL, EDIT_FILE, PICKER } kind;
+    bool failed;
 } Launch;
 static Launch pending;
-static int SDLCALL run_app(void *data) {
-    Launch *cmd = data;
-    char error[1024] = {0};
-    bool ok = cmd->terminal ? open_terminal(cmd->exe, error, sizeof error)
-            : cmd->editor ? open_text_editor(cmd->exe, error, sizeof error)
-            : cmd->default_app ? open_default(cmd->exe, error, sizeof error)
-                               : launch(cmd->exe, (const char **)cmd->args, cmd->n, error, sizeof error);
-    if (!ok)
-        publish(NOTICE, SDL_strdup(*error ? error : "Could not open application"));
+static void clear_launch(Launch *cmd) {
     for (int i = 0; i < cmd->n; i++)
         SDL_free(cmd->args[i]);
     SDL_free(cmd->args);
     SDL_free(cmd->exe);
+    *cmd = (Launch){0};
+}
+
+static bool launch_app(Launch *cmd, char *error, int capacity) {
+    switch (cmd->kind) {
+    case PROGRAM:
+        return launch(cmd->exe, (const char **)cmd->args, cmd->n, error, capacity);
+    case DEFAULT_APP:
+        return open_default(cmd->exe, error, capacity);
+    case TERMINAL:
+        return open_terminal(cmd->exe, error, capacity);
+    case EDIT_FILE:
+        return open_text_editor(cmd->exe, error, capacity);
+#ifdef _WIN32
+    case PICKER:
+        return open_with(cmd->exe, error, capacity);
+#endif
+    default:
+        return false;
+    }
+}
+
+static int SDLCALL run_app(void *data) {
+    Launch *cmd = data;
+    char error[1024] = {0};
+    if (!launch_app(cmd, error, sizeof error))
+        publish(NOTICE, SDL_strdup(*error ? error : "Could not open application"));
+    clear_launch(cmd);
     SDL_free(cmd);
     return 0;
 }
+
 uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capacity) {
     const char *v = "";
-    char space[32];
+    char space[48];
     if (IS(key, "home"))
         v = home;
     else if (config_ready && IS(key, "Downloads"))
@@ -397,6 +423,15 @@ uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capa
     else if (IS(key, "start"))
         v = startup_dir;
 #ifdef _WIN32
+    else if (IS(key, "version") && id < PANES) {
+        Metadata m = browser_metadata(listings[id].browser, index);
+        SDL_snprintf(space, sizeof space, "%" SDL_PRIu64 "/%" SDL_PRIu64, m.write_ticks, m.size);
+        v = space;
+    }
+    else if (IS(key, "wsl-exe")) {
+        static char exe[1024];
+        if (wsl_executable(exe, sizeof exe)) v = exe;
+    }
     else if (IS(key, "windows"))
         v = "yes";
 #endif
@@ -418,6 +453,8 @@ uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capa
         v = task_message();
     else if (IS(key, "layout") && config_ready)
         v = initial_layout;
+    else if (IS(key, "defaults") && config_ready)
+        v = defaults;
     else if (IS(key, "settings"))
         v = settings;
     else if (IS(key, "config"))
@@ -511,7 +548,13 @@ bool host_send(SLICE(key), SLICE(value)) {
         queue_capture(s);
         return true;
     } else if (IS(key, "arg")) {
-        pending.args = SDL_realloc(pending.args, (pending.n + 1) * sizeof(char *));
+        char **args = s ? SDL_realloc(pending.args, (pending.n + 1) * sizeof(char *)) : NULL;
+        if (!args) {
+            pending.failed = true;
+            SDL_free(s);
+            return false;
+        }
+        pending.args = args;
         pending.args[pending.n++] = s;
         return true;
     } else if (IS(key, "config")) {
@@ -520,18 +563,28 @@ bool host_send(SLICE(key), SLICE(value)) {
             return true;
         }
         ok = opening_editor;
-    } else if (IS(key, "open") || IS(key, "launch") || IS(key, "terminal") || IS(key, "edit-file")) {
-        Launch *cmd = SDL_malloc(sizeof(*cmd));
-        *cmd = pending;
-        pending = (Launch){0};
-        cmd->default_app = IS(key, "open");
-        cmd->terminal = IS(key, "terminal");
-        cmd->editor = IS(key, "edit-file");
-        cmd->exe = s;
-        start(run_app, "launch", cmd);
-        return true;
-    } else
-        ok = false;
+    } else {
+        if (IS(key, "open")) pending.kind = DEFAULT_APP;
+        else if (IS(key, "terminal")) pending.kind = TERMINAL;
+        else if (IS(key, "edit-file")) pending.kind = EDIT_FILE;
+        else if (IS(key, "open-with")) pending.kind = PICKER;
+        else if (IS(key, "launch")) pending.kind = PROGRAM;
+        else {
+            SDL_free(s);
+            return false;
+        }
+        pending.exe = s;
+        Launch *cmd = !pending.failed && s ? SDL_malloc(sizeof(*cmd)) : NULL;
+        if (cmd) {
+            *cmd = pending;
+            pending = (Launch){0};
+            if (start(run_app, "launch", cmd)) return true;
+            clear_launch(cmd);
+            SDL_free(cmd);
+        } else clear_launch(&pending);
+        publish(FAILURE, SDL_strdup("Unable to start application"));
+        return false;
+    }
     SDL_free(s);
     return ok;
 }

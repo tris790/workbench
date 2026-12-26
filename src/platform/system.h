@@ -12,6 +12,10 @@ typedef struct {
 // Call on background threads. An empty path means no mounted filesystem.
 int devices(Device *out, int max_count);
 bool launch(const char *executable, const char **args, int count, char *error, int capacity);
+#ifdef _WIN32
+bool open_with(const char *path, char *error, int capacity);
+bool wsl_executable(char *out, int capacity);
+#endif
 bool open_default(const char *path, char *error, int capacity);
 // Worker returns either an owned surface or an SDL-allocated path for the image decoder.
 struct SDL_Surface *application_icon(bool terminal, const char *editor, char **file);

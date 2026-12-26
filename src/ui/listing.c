@@ -299,8 +299,17 @@ done:
     return ok;
 }
 
+static bool set_paths(char *paths) {
+#ifdef _WIN32
+    if (paths && strncmp(paths, "mtp:/", 5))
+        for (char *p = paths; *p; ++p)
+            if (*p == '/') *p = '\\';
+#endif
+    return paths && SDL_SetClipboardText(paths);
+}
+
 static bool finish_text(int ok) {
-    bool copied = ok && !atomic_load(&cancel_text) && SDL_SetClipboardText(text);
+    bool copied = ok && !atomic_load(&cancel_text) && set_paths(text);
     SDL_free(text);
     text = NULL;
     if (!ok)
@@ -310,9 +319,9 @@ static bool finish_text(int ok) {
     return copied;
 }
 
-static bool copy_paths(Listing *l, const char *target) {
+static bool copy_paths(Listing *l, char *target) {
     if (!l->selection.count)
-        return SDL_SetClipboardText(target);
+        return set_paths(target);
     Sources *src = snapshot(&l->selection, l->path);
     if (!src)
         return false;
@@ -328,7 +337,7 @@ static bool copy_paths(Listing *l, const char *target) {
     return text_worker != NULL;
 }
 
-static bool act(Listing *l, SLICE(op), const char *destination) {
+static bool act(Listing *l, SLICE(op), char *destination) {
     if (IS(op, "drag-out")) {
         if (l->path && SDL_strncmp(l->path, "mtp:/", 5) == 0)
             return SDL_SetError("Copy phone files to a local folder before dragging to another app");
@@ -360,7 +369,7 @@ static bool act(Listing *l, SLICE(op), const char *destination) {
         return running = jobs_start(OP_MKDIR, NULL, 0, destination);
 
     if (IS(op, "compress") && !l->selection.count)
-        return running = jobs_start(OP_COMPRESS, &destination, 1, destination);
+        return running = jobs_start(OP_COMPRESS, (const char *[]){destination}, 1, destination);
     Operation operation;
     Sources *src;
     if (IS(op, "paste")) {

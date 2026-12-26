@@ -13,6 +13,9 @@ typedef struct {
 typedef struct {
     int64_t modified;
     uint64_t size; // UINT64_MAX while pending or unavailable
+#ifdef _WIN32
+    uint64_t write_ticks; // full FILETIME for preview invalidation
+#endif
 } Metadata;
 
 typedef struct Browser Browser;

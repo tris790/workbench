@@ -21,7 +21,7 @@ Type a few letters to narrow the active pane. The first match is selected. For e
 | Inspect an image | Wheel over the preview from 1% to 2000%, drag to pan, double-click to fit. Ctrl+1 gives actual size |
 | Play media | Click the preview or press Ctrl+Space. Left/Right seek when the preview has focus |
 | File actions | Right-click or Shift+F10, F2 rename, Ctrl+Shift+N new folder, Ctrl+C/X/V copy, cut and paste, Ctrl+Shift+C copy path |
-| Context menu icons | Open a terminal, open one file in the configured or default text editor, or compress to ZIP. A single archive shows Decompress instead and extracts into a new `.extracted` folder beside it |
+| Context menu icons | By default, open a terminal, edit one file or compress to ZIP. [WSL shortcuts](windows.md#optional-wsl-integration) use Windows Terminal and host VS Code. A single archive shows Decompress instead and extracts into a new `.extracted` folder beside it |
 | Remove | Delete uses trash when available. On Linux, it immediately deletes permanently if trash is unsupported. Shift+Delete requires confirmation for permanent removal |
 | Stop a job | Ctrl+. |
 | Edit configuration | Ctrl+, |
@@ -91,6 +91,19 @@ Press **Ctrl+,** or choose **Open config.json in text editor** from the command 
 Set `layout` to 1–4 for the matching pane preset. Set `previewWidth` to 0 for automatic sizing or specify a width in pixels for the default sidebar. A docked preview uses its split size until you choose a layout preset. Sort by `name`, `size`, `date` or `kind`. These preferences apply on startup and when their values change, so unrelated edits preserve your pane arrangement.
 
 The order of `places` sets the order in every pane. Home, Downloads, Pictures and Documents use the system locations by default. Add your own name and path to pin a folder. Relative paths start at your home folder. Use `"places": []` for drives only.
+
+Edit `quickActions` to reorder, rename, replace or remove the default context menu icons. Removing the whole key restores the shipped list for older configurations. Use `"quickActions": []` to hide them all. The separate `actions` list still adds custom icons and command palette entries.
+
+A quick action needs a `name` and either a built-in `command` (`terminal`, `edit-file`, `compress` or `decompress`) or an `executable`. Setting both overrides the program for that command. For `terminal`, the target path is the selected directory or the pane directory. The two archive commands match complementary selections. Use `scope` to choose `local` (outside WSL), `wsl` or `all` (default). Limit `targets` to any of `file`, `folder`, `current` and `multiple`. For example, this list shows only a terminal and a file editor.
+
+```json
+{
+  "quickActions": [
+    { "name": "Shell", "command": "terminal", "scope": "local" },
+    { "name": "Edit", "command": "edit-file", "scope": "local", "targets": ["file"] }
+  ]
+}
+```
 
 Choose installed executable and icon paths. On Windows use forward slashes or escaped backslashes. Row heights range from 18 to 48. The icon is optional. The target `current` represents empty space and list padding. Use `multiple` and a separate `"{paths}"` argument for a multi-selection of up to 256 items. `{dir}` is the containing directory. Arguments are passed directly to the executable. Only configure applications you trust.
 

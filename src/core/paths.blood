@@ -68,7 +68,68 @@ test "Windows network paths resolve from any pane and stop at the share" {
         assert parent(share)==share
         assert resolve(share,"../reports","C:/home",false)=="//nas/Team Files/reports"
     }
+    assert normalize(r"\\?\C:\Users",true)=="C:/Users"
     assert normalize("Z:",true)=="Z:/"
     assert normalize(r"Z:\reports",true)=="Z:/reports"
     assert normalize("Z:",false)=="Z:"
+}
+
+// Only a WSL share has a Linux namespace. Never guess a distribution for
+// /home or map /mnt/c to a drive (automount locations are configurable).
+priv fn wsl_distro(path: str, windows: bool) -> str {
+    if !windows || !path.starts_with("//") { return "" }
+    let root = root_of(path)
+    if root=="/" { return "" }
+    let end = root.find_from("/",2) ?? root.len()
+    let server = std.text.ascii_lower_str(root[2..end].clone())
+    let name = leaf(root)
+    if !(server is "wsl.localhost" | r"wsl$") || name=="." || name==".." || name.starts_with("-") || name.contains("\"") { return "" }
+    name
+}
+
+priv fn app_path(path: str, windows: bool, linux: bool) -> str {
+    if !windows { return path.clone() }
+    if !linux { return path.replace("/","\\") }
+    let root=root_of(path)
+    if path.len()==root.len() { return "/" }
+    path[root.len()..path.len()].clone()
+}
+
+test "WSL actions retain the exact distribution and Linux filename" {
+    let path=normalize(r"\\?\UNC\WSL.localhost\Dev Linux\home\Zoë\A & B.txt",true)
+    assert wsl_distro(path,true)=="Dev Linux"
+    assert app_path(path,true,true)=="/home/Zoë/A & B.txt"
+    assert app_path(path,true,false)==r"\\WSL.localhost\Dev Linux\home\Zoë\A & B.txt"
+    let root=normalize(r"\\wsl$\Debian",true)
+    assert wsl_distro(root,true)=="Debian"
+    assert app_path(root,true,true)=="/"
+    assert resolve(root,"/home/../etc","C:/Users/test",false)==join(root,"etc")
+    assert parent(root)==root
+    assert wsl_distro(path,false)==""
+    for host in ["C:/Projects","//nas/WSL","//wsl.localhost.example/share","//wsl.localhost/","//wsl.localhost/.."] {
+        assert wsl_distro(host,true)==""
+    }
+}
+
+// Preserve only URI-unreserved bytes and the Linux path separators. VS Code
+// must receive literal percent signs, fragments and non-ASCII bytes intact.
+priv fn wsl_uri(distro: str, linux: str) -> str {
+    let uri="vscode-remote://wsl+"
+    let value="$distro$linux"
+    for i in 0..value.len() {
+        let c=value.byte(i)
+        if (c>='A' && c<='Z') || (c>='a' && c<='z') || (c>='0' && c<='9') ||
+            c=='-' || c=='.' || c=='_' || c=='~' || c=='/' {
+            uri.push(value[i..i+1])
+        } else {
+            uri.push("%")
+            std.text.push_hex_u64_upper(mut uri,c.to_u64(),2)
+        }
+    }
+    uri
+}
+
+test "VS Code WSL URIs preserve file identity" {
+    assert wsl_uri("Ubuntu-24.04","/home/Sam/a #1%/λ.txt")=="vscode-remote://wsl+Ubuntu-24.04/home/Sam/a%20%231%25/%CE%BB.txt"
+    assert wsl_uri("Dev Linux","/")=="vscode-remote://wsl+Dev%20Linux/"
 }

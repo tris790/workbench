@@ -1,3 +1,5 @@
+#include "windows_paths.h"
+
 // Hold traversed directories open without FILE_SHARE_DELETE. This prevents
 // replacing a checked directory with a junction during a recursive job.
 struct Directory {
@@ -153,9 +155,17 @@ static bool open_dir(Node n, Directory *dir, bool follow) {
         (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
         (follow || !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))) {
         if (n.parent) return true;
-        DWORD len = GetFinalPathNameByHandleW(dir->handle, NULL, 0, 0);
+        // Some network providers cannot normalize the whole path. Keep the
+        // opened UNC spelling for WSL and check ancestry by file identity.
+        DWORD mode = 0;
+        DWORD len = GetFinalPathNameByHandleW(dir->handle, NULL, 0, mode);
+        if (!len && wsl_share(n.name)) {
+            mode = FILE_NAME_OPENED;
+            len = GetFinalPathNameByHandleW(dir->handle, NULL, 0, mode);
+        }
         wchar_t *canonical = len ? calloc(len, sizeof(wchar_t)) : NULL;
-        if (canonical && GetFinalPathNameByHandleW(dir->handle, canonical, len, 0)) {
+        DWORD used = canonical ? GetFinalPathNameByHandleW(dir->handle, canonical, len, mode) : 0;
+        if (used && used < len) {
             free(dir->path);
             dir->path = canonical;
             return true;
@@ -247,7 +257,9 @@ static bool finish_dir(Node n, const Meta *m, Directory *source) {
                            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     free(path);
     if (h == INVALID_HANDLE_VALUE) return windows_error();
-    bool ok = SetFileTime(h, &m->info.ftCreationTime, NULL, &m->info.ftLastWriteTime) || windows_error();
+    // Linux filesystems can expose creation time as read-only.
+    bool ok = SetFileTime(h, &m->info.ftCreationTime, NULL, &m->info.ftLastWriteTime) ||
+              SetFileTime(h, NULL, NULL, &m->info.ftLastWriteTime) || windows_error();
     CloseHandle(h);
     return ok;
 }

@@ -3,6 +3,9 @@ namespace workbench
 priv struct Shortcut {
     name: str
     icon: str
+    command: str = ""
+    scope: str = "all"
+    wsl: bool = false
     exe: str
     args: Vec<str>
     targets: Vec<str>
@@ -30,6 +33,8 @@ priv struct Settings {
     thumbs: bool = true
     smooth: bool = true
     places: Vec<Place> = [Place {name:"Home"}, Place {name:"Downloads"}, Place {name:"Pictures"}, Place {name:"Documents"}]
+    quick: Vec<Shortcut> = []
+    has_quick: bool = false
     shortcuts: Vec<Shortcut> = []
     bindings: Map<str,str> = []
 }
@@ -71,18 +76,34 @@ priv fn parse_settings(source: str) -> Settings fails { std.json.Bad } {
             settings.places.push(Place { name, path })
         }
     }
-    if doc.get_field("actions")? is .Some(list) {
+    for key in ["quickActions","actions"] {
+        let .Some(list) = doc.get_field(key)? else { continue }
+        let quick=key=="quickActions"
+        if quick { settings.has_quick=true }
         let rows = list
         while rows.next_elem()? is .Some(obj) {
-            let exe = obj.field("executable")?.as_str()?
+            let exe = obj.str_or("executable","")?
             let name = obj.field("name")?.as_str()?
-            if exe == "" || name == "" || exe.contains("\0") { fail std.json.Bad { at: 0, expected: "valid setting", found: .Other } }
-            let targets: Vec<str> = if obj.get_field("targets")? is .Some(t) { t.decode()? } else { ["file","folder","current"] }
+            let command = if quick { obj.str_or("command","")? } else { "" }
+            let scope = obj.str_or("scope","all")?
+            let wsl = obj.bool_or("wsl",false)?
+            let icon = obj.str_or("icon","")?
+            if (exe=="" && command=="") || name.trim()=="" || name.contains("\0") ||
+                exe.contains("\0") || icon.contains("\0") || !(scope is "all" | "local" | "wsl") ||
+                !(command is "" | "terminal" | "edit-file" | "compress" | "decompress") ||
+                (wsl && (scope=="local" || exe=="")) {
+                fail std.json.Bad { at: 0, expected: "valid menu action", found: .Other }
+            }
+            let targets: Vec<str> = if obj.get_field("targets")? is .Some(t) { t.decode()? }
+                else if command=="edit-file" { ["file"] }
+                else if quick { ["file","folder","current","multiple"] }
+                else { ["file","folder","current"] }
             let args: Vec<str> = if obj.get_field("arguments")? is .Some(a) { a.decode()? } else { ["{path}"] }
             for arg in args {
                 if arg.contains("\0") { fail std.json.Bad {at:0,expected:"argument without NUL",found:.Other} }
             }
-            settings.shortcuts.push(Shortcut { name, exe, icon: obj.str_or("icon","")?, args, targets })
+            let item=Shortcut { name, exe, command, scope, wsl, icon, args, targets }
+            if quick { settings.quick.push(move item) } else { settings.shortcuts.push(move item) }
         }
     }
     if doc.get_field("keys")? is .Some(keys) {
@@ -112,6 +133,13 @@ priv fn apply_settings(mut a: App, config: Settings) needs { Native } {
         }
     }
     a.settings=config.clone()
+    // Older configs predate the icon row. Preserve their contents and use the
+    // shipped JSON for that field only. An explicit empty array always wins.
+    if !config.has_quick {
+        if (try parse_settings(get("defaults"))) is .Ok(defaults) {
+            a.settings.quick=defaults.quick.clone()
+        }
+    }
     register(mut a)
     if visibility { refresh_all(mut a,true) }
     if panes { preset(mut a,config.layout) }
