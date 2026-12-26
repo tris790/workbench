@@ -28,7 +28,7 @@ LDLIBS += $(shell pkg-config --libs $(PACKAGES)) -lm
 SOURCES := $(wildcard src/*/*.c)
 OBJECTS := $(patsubst src/%.c,$(BUILD)/%.o,$(SOURCES))
 CORE := $(wildcard src/*/*.blood)
-ASSETS := $(patsubst %,$(BUILD)/%,$(wildcard assets/*) config.example.json)
+ASSETS := $(patsubst %,$(BUILD)/%,$(wildcard assets/*.ttf) assets/OFL.txt config.example.json)
 APP := $(BUILD)/workbench$(EXE)
 .PHONY: all run check clean
 all: $(APP) $(ASSETS)
@@ -42,7 +42,7 @@ $(BUILD)/.runtime: $(APP) scripts/windows/runtime.sh
 	bash scripts/windows/runtime.sh "$(BUILD)" runtime
 	touch "$@"
 endif
-$(BUILD)/icon.res: packaging/workbench.rc packaging/workbench.ico
+$(BUILD)/icon.res: assets/packaging/workbench.rc assets/packaging/workbench.ico
 	@mkdir -p $(@D)
 	llvm-rc -fo $@ $<
 # Blood 0.0.23 has no COFF staticlib target. Use its Windows LLVM IR and

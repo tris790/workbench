@@ -2,7 +2,7 @@
 
 Keep this file under 100 lines, including headings and blank lines. Update it as the user refines the design.
 The [interactive mockup](file-manager.html) is the visual reference. It runs offline with simulated files, devices and actions.
-The [architecture proposal](../design/architecture.md) covers implementation choices and benchmark details.
+The [architecture proposal](../assets/design/architecture.md) covers implementation choices and benchmark details.
 
 ## Workflow and technology
 
@@ -28,10 +28,10 @@ The [architecture proposal](../design/architecture.md) covers implementation cho
 - Measure clean and incremental builds separately. Measure first paint, first useful rows, input latency and full scan time separately.
 - Test large directories with icons and previews enabled, rapid scrolling, slow USB devices and concurrent file operations.
 - Proposed targets are under 1 s for a small incremental build, 100 ms for warm local rows and 16.7 ms for 95% of input-to-frame times.
-- The [search benchmark](../design/search-bench/src/main.blood) ranks 50 results from 100,000 synthetic names in memory. It excludes disk and rendering.
+- The [search benchmark](../assets/design/search-bench/src/main.blood) ranks 50 results from 100,000 synthetic names in memory. It excludes disk and rendering.
 
 ## Visual design
-- Use [Sky — Daylight](../packaging/io.github.tris790.workbench2.svg) for the launcher. Keep the light blue backdrop behind the cat for visibility on dark panels. Refresh the KDE icon on reinstall and keep the Windows [icon](../packaging/workbench.ico) in sync with the SVG.
+- Use [Sky — Daylight](../assets/packaging/io.github.tris790.workbench2.svg) for the launcher. Keep the light blue backdrop behind the cat for visibility on dark panels. Refresh the KDE icon on reinstall and keep the Windows [icon](../assets/packaging/workbench.ico) in sync with the SVG.
 - Keep the UI compact, elegant and focused on the list. Offer a consistent shared appearance and allow OS-specific adjustments.
 - At rest each pane shows one quick navigation button left of its path and densely spaced rows. Indicate focus through the path and selection colors.
 - Omit toolbar buttons for Back, Forward, Parent and Refresh. Omit split/preview buttons, overflow menus and persistent sidebars.

@@ -14,7 +14,7 @@ bin="$prefix/bin/workbench2"
 install -d "$prefix/bin" "$data/applications" "$data/icons/hicolor/scalable/apps"
 test -x "$app/workbench"
 ln -sfnT "$app/workbench" "$bin"
-install -m644 "packaging/$id.svg" "$data/icons/hicolor/scalable/apps/"
+install -m644 "assets/packaging/$id.svg" "$data/icons/hicolor/scalable/apps/"
 touch "$data/icons/hicolor"
 # Plasma keeps the old pixmap under the same icon name, even on reinstall.
 # Notify KIconLoader's Desktop group before the launcher reloads the entry.
@@ -33,7 +33,7 @@ exec_path=${exec_path//\\/\\\\}
 while IFS= read -r line; do
     if [[ $line == Exec=* ]]; then printf 'Exec="%s" %%f\n' "$exec_path"
     else printf '%s\n' "$line"; fi
-done < "packaging/$id.desktop" > "$data/applications/$id.desktop"
+done < "assets/packaging/$id.desktop" > "$data/applications/$id.desktop"
 
 # The old app ran directly from its checkout and self-installed into ~/.local.
 if [[ -z ${2:-} || $prefix == "$HOME/.local" ]]; then

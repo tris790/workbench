@@ -31,7 +31,7 @@ bash scripts/install-linux.sh build ''
 [[ -x $HOME/.local/bin/workbench2 ]]
 cmp config.example.json "$config"
 id=io.github.tris790.workbench2
-cmp "packaging/$id.svg" "$XDG_DATA_HOME/icons/hicolor/scalable/apps/$id.svg"
+cmp "assets/packaging/$id.svg" "$XDG_DATA_HOME/icons/hicolor/scalable/apps/$id.svg"
 desktop-file-validate "$XDG_DATA_HOME/applications/$id.desktop"
 grep -Fxq "Icon=$id" "$XDG_DATA_HOME/applications/$id.desktop"
 echo '{"layout":1}' > "$config"

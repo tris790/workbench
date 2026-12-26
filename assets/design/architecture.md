@@ -1,19 +1,19 @@
 # Architecture
 
-The workspace is a native desktop application. [The original mockup](../docs/file-manager.html) remains useful for visual comparison. The [requirements](../docs/AGENTS.md) and the native application describe the current behavior, including chained folder completion during search.
+The workspace is a native desktop application. [The original mockup](../../docs/file-manager.html) remains useful for visual comparison. The [requirements](../../docs/AGENTS.md) and the native application describe the current behavior, including chained folder completion during search.
 
 ## Boundaries
 
 | Directory | Responsibility |
 | --- | --- |
-| [core](../src/core) | Reusable grapheme editing, UTF-8 path operations, fuzzy scoring and file type classification |
-| [app](../src/app) | Blood pane model, navigation, application commands, configuration, automation and update loop |
-| [ui](../src/ui) | Blood input routing, layout and painting. C owns the SDL event bridge, glyph atlas, rendering primitives, native selection snapshots and worker mailboxes |
-| [browse](../src/browse) | Directory readers, notifications, asynchronous sorting, name indices and viewport metadata |
-| [platform](../src/platform) | OS adapters for paths, trash, device enumeration, MTP, app launches and safe file jobs |
-| [preview](../src/preview) | Separate workers for selected content and thumbnails. Linked FFmpeg, Poppler, Cairo, libarchive and optional librsvg |
+| [core](../../src/core) | Reusable grapheme editing, UTF-8 path operations, fuzzy scoring and file type classification |
+| [app](../../src/app) | Blood pane model, navigation, application commands, configuration, automation and update loop |
+| [ui](../../src/ui) | Blood input routing, layout and painting. C owns the SDL event bridge, glyph atlas, rendering primitives, native selection snapshots and worker mailboxes |
+| [browse](../../src/browse) | Directory readers, notifications, asynchronous sorting, name indices and viewport metadata |
+| [platform](../../src/platform) | OS adapters for paths, trash, device enumeration, MTP, app launches and safe file jobs |
+| [preview](../../src/preview) | Separate workers for selected content and thumbnails. Linked FFmpeg, Poppler, Cairo, libarchive and optional librsvg |
 
-The app runs inside the Blood `wb_main` export. The C entry point initializes SDL and owns teardown. On Unix the linker combines a Blood static library and C objects. The [Windows build](../docs/windows.md) uses Blood's emitted LLVM IR. The ABI passes UTF-8 with explicit lengths, scalar values and two small screen-coordinate structs. C copies slices before retaining them. Blood workers invoked by the directory engine receive batches of packed names, numeric offsets and output buffers.
+The app runs inside the Blood `wb_main` export. The C entry point initializes SDL and owns teardown. On Unix the linker combines a Blood static library and C objects. The [Windows build](../../docs/windows.md) uses Blood's emitted LLVM IR. The ABI passes UTF-8 with explicit lengths, scalar values and two small screen-coordinate structs. C copies slices before retaining them. Blood workers invoked by the directory engine receive batches of packed names, numeric offsets and output buffers.
 
 ## Input and rendering
 
@@ -37,7 +37,7 @@ A scripted run over 100,000 disposable entries with preview and thumbnails enabl
 
 An isolated million-entry ext4 hard-link fixture produced first rows before natural sorting finished. Final name sorting took 1.45 seconds on one run and 3.04 seconds with competing CPU load. A clean output-directory build with compiler caches populated took about 2.6 seconds. A Blood and C incremental build took 1.86 seconds. The one-second incremental target remains open. Tests used local storage, simulated phone transfers and read-only enumeration of a real KDE phone. Slow physical USB transfers and native Windows and macOS sessions remain unverified.
 
-Use [the script protocol](../docs/automation.md) to collect fresh `metrics` and actual pane state on the target system.
+Use [the script protocol](../../docs/automation.md) to collect fresh `metrics` and actual pane state on the target system.
 
 ### Isolated search measurement
 
