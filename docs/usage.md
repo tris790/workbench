@@ -28,6 +28,14 @@ Type a few letters to narrow the active pane. The first match is selected. For e
 
 The Terminal and Editor buttons use installed application icons when available. On Linux, Workbench checks a supported `TERMINAL` executable name and KDE’s terminal preference before looking for a terminal launcher. Generic icons cover missing artwork.
 
+## Unicode text
+
+Workbench reads UTF-8 filenames, previews, settings and scripts. Search treats equivalent spellings such as `é` and `e` followed by a combining accent as a match. Copy Path, rename and other file actions use the exact name on disk. On Unix, Workbench skips names with invalid UTF-8 and reports a warning.
+
+Editing and preview wrapping keep combining marks and joined emoji together. Workbench uses installed fonts for characters missing from JetBrains Mono. If a script or emoji appears as a box, install a font covering it and restart Workbench.
+
+ZIP files use UTF-8 for international names. The archive reader or destination filesystem can normalize names during extraction. If two files would use the same path, extraction stops and discards the incomplete result.
+
 ## File transfers
 
 Drag a file or folder onto another pane to copy it into that pane’s displayed directory. The whole pane lights up, including the rows. Drag any selected row to copy the whole selection. Escape cancels the drag. To move files, use Cut and Paste.

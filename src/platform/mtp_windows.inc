@@ -55,7 +55,7 @@ static bool find_phone(Phone *phone, const char *wanted, bool write, MtpEmit emi
         for (DWORD i = 0; i < count && ids[i]; ++i) {
             wchar_t friendly[256];
             DWORD cap = 256;
-            char title[512] = "Phone", name[576];
+            char title[3 * SDL_arraysize(friendly)] = "Phone", name[sizeof title + 12];
             if (SUCCEEDED(IPortableDeviceManager_GetDeviceFriendlyName(mgr, ids[i], friendly, &cap)) &&
                 *friendly)
                 utf8(friendly, title, sizeof(title));

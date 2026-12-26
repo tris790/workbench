@@ -2,6 +2,7 @@
 #include "core/filetypes.h"
 #include "wb_core.h"
 #include <limits.h>
+#include <glib.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -97,9 +98,17 @@ static int name_order(const char *a, const char *b) {
             if (cmp) return cmp;
             continue;
         }
-        if (lower(x) != lower(y)) return lower(x) < lower(y) ? -1 : 1;
-        ++a;
-        ++b;
+        if ((x | y) < 128) {
+            if (lower(x) != lower(y)) return lower(x) < lower(y) ? -1 : 1;
+            ++a;
+            ++b;
+        } else {
+            x = g_unichar_tolower(g_utf8_get_char(a));
+            y = g_unichar_tolower(g_utf8_get_char(b));
+            if (x != y) return x < y ? -1 : 1;
+            a = g_utf8_next_char(a);
+            b = g_utf8_next_char(b);
+        }
     }
     if (*a != *b) return *a ? 1 : -1;
     return strcmp(start_a, start_b);
@@ -108,7 +117,7 @@ static int name_order(const char *a, const char *b) {
 static bool before(const Directory *d, Ordering key, int i, int j) {
     const Item *a = &d->items[i], *b = &d->items[j];
     if (a->directory != b->directory) return a->directory;
-    const char *left = filename(d, i), *right = filename(d, j);
+    const char *left = display_name(d, i), *right = display_name(d, j);
     int cmp = 0;
     switch (key.sort) {
     case SORT_SIZE:
@@ -125,6 +134,7 @@ static bool before(const Directory *d, Ordering key, int i, int j) {
     case SORT_NAME: break;
     }
     if (!cmp) cmp = name_order(left, right);
+    if (!cmp) cmp = strcmp(filename(d, i), filename(d, j));
     return key.descending ? cmp > 0 : cmp < 0;
 }
 

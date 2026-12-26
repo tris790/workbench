@@ -37,7 +37,7 @@ The [architecture proposal](../assets/design/architecture.md) covers implementat
 - Omit toolbar buttons for Back, Forward, Parent and Refresh. Omit split/preview buttons, overflow menus and persistent sidebars.
 - Omit the column header row, permanent filter, status bar and item or selection counts. Keep navigation and sorting accessible by keyboard.
 - Keep [25px of padding](reference/list-padding.png) on all four sides of each file list below its path. It stays fixed during scrolling.
-- Use 16px JetBrains Mono Regular and SemiBold throughout the UI, including paths, filters, menus, palette, metadata and previews. Use a 10px character advance without ligatures. Preserve the bundled font license.
+- Use 16px JetBrains Mono Regular and SemiBold with a 10px grid and no discretionary ligatures. Preserve the bundled font license. Support UTF-8 throughout the app, including filenames, editing, search and previews. Keep graphemes intact, use system font fallback and preserve exact filesystem names.
 - Default to 28px rows. Keep the dark indigo background, blue selection, small file icons, 28px path bar and subdued metadata.
 - Show names, sizes and modified dates by default. Let users choose columns, sorting and row density through the command palette.
 

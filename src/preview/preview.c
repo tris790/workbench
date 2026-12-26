@@ -43,6 +43,7 @@ typedef struct {
     bool busy, play_on_ready, detail;
     int page, line, max_line, wrap_columns, rows;
     Uint32 *starts;
+    char *wrapped;
     SDL_FRect area;
     double scale;
     float offset_x, offset_y;
@@ -165,12 +166,20 @@ static void request_load(bool load) {
     SDL_UnlockMutex(work.lock);
 }
 
+static void discard_shown(void) {
+    SDL_free(view.starts);
+    SDL_free(view.wrapped);
+    view.starts = NULL;
+    view.wrapped = NULL;
+    view.wrap_columns = view.rows = 0;
+    discard_content(&view.shown);
+}
+
 static void select_path(const char *path) {
     SDL_free(view.path);
-    SDL_free(view.starts);
     SDL_DestroyTexture(view.texture);
     SDL_DestroyTexture(view.detail_texture);
-    discard_content(&view.shown);
+    discard_shown();
     view = (View){.renderer = view.renderer, .area = view.area,
                           .path = path && *path ? SDL_strdup(path) : NULL};
     request_load(view.path != NULL);
@@ -300,7 +309,7 @@ bool preview_tick(void) {
         SDL_DestroySurface(surface);
         next.bitmap = NULL;
     }
-    discard_content(&view.shown);
+    discard_shown();
     view.shown = next;
     if (view.play_on_ready && playable()) preview_toggle_play();
     view.play_on_ready = false;
@@ -421,35 +430,49 @@ static void controls(void) {
     draw_text(view.shown.playing ? "Pause" : "Play", a.x+14, y+12, a.w-28, 1, 0x92b9ff);
 }
 
-static int cells(Uint32 cp, int col) {
-    if (cp == '\t') return 4 - col%4;
-    bool wide = (cp>=0x2e80 && cp<=0x9fff) || (cp>=0xac00 && cp<=0xd7a3) ||
-                (cp>=0xff01 && cp<=0xff60) || cp>=0x1f300;
-    return wide ? 2 : 1;
-}
-
-// Compute line breaks once for each width. Keep byte offsets into the
-// bounded source excerpt so a scroll paints only the newly visible rows.
+// Reflow only when the width changes. A tab expands to at most four
+// spaces. No fixed-size row buffer can cut off a long grapheme sequence.
 static void wrap_excerpt(int columns) {
     const char *text = view.shown.text;
-    if (!view.starts) view.starts = SDL_malloc((SDL_strlen(text) + 1) * sizeof(*view.starts));
-    if (!view.starts) return;
+    size_t length = SDL_strlen(text);
+    if (!view.starts) view.starts = SDL_malloc((length + 1) * sizeof(*view.starts));
+    if (!view.wrapped) view.wrapped = SDL_malloc(5 * length + 1);
+    Uint8 *cells = SDL_malloc(length + 1);
+    if (!view.starts || !view.wrapped || !cells || (length && !text_cells(text, length, cells))) {
+        SDL_free(cells);
+        view.rows = 0;
+        return;
+    }
     view.rows = 0;
     view.wrap_columns = columns;
-    const char *s = text;
-    while (*s) {
-        view.starts[view.rows++] = (Uint32)(s - text);
-        for (int col = 0; *s && *s != '\n' && col < columns;) {
-            const char *start = s;
-            Uint32 cp = SDL_StepUTF8(&s, NULL);
-            if (cp == '\r' || cp == 0xfeff) continue;
-            int n = cells(cp, col);
-            if (col && col+n > columns && cp != '\t') { s = start; break; }
-            col += n;
+    char *out = view.wrapped;
+    for (size_t i = 0; i < length;) {
+        view.starts[view.rows++] = (Uint32)(out - view.wrapped);
+        int col = 0;
+        while (i < length) {
+            size_t next = i + 1;
+            while (next < length && !cells[next]) ++next;
+            const char *start = text + i;
+            Uint32 ch = (Uint8)*start;
+            if (ch >= 128) ch = SDL_StepUTF8(&start, NULL);
+            if (ch == '\n' || ch == '\r' || ch == '\f' || ch == 0x85 || ch == 0x2028 || ch == 0x2029) {
+                i = next;
+                break;
+            }
+            if (col && col >= columns) break;
+            if (ch == '\t') {
+                do { *out++ = ' '; } while (++col % 4 && col < columns);
+            } else {
+                if (col && col + cells[i] > columns) break;
+                SDL_memcpy(out, text + i, next - i);
+                out += next - i;
+                col += cells[i];
+            }
+            i = next;
         }
-        if (*s == '\n') ++s;
+        *out++ = 0;
     }
-    view.starts[view.rows] = (Uint32)(s - text);
+    SDL_free(cells);
 }
 
 static void draw_excerpt(void) {
@@ -462,21 +485,7 @@ static void draw_excerpt(void) {
     view.max_line = SDL_max(0, view.rows - rows);
     view.line = SDL_min(view.max_line, view.line);
     for (int line = view.line; line < SDL_min(view.line + rows, view.rows); ++line) {
-        char text[512 * 4 + 1], *end = text;
-        const char *s = view.shown.text + view.starts[line];
-        const char *stop = view.shown.text + view.starts[line+1];
-        int column = 0;
-        while (s < stop && end <= text+sizeof(text)-5) {
-            Uint32 cp = SDL_StepUTF8(&s, NULL);
-            if (cp == '\r' || cp == '\n' || cp == 0xfeff) continue;
-            if (cp == '\t') {
-                do { *end++ = ' '; } while (++column % 4 && column < columns);
-            } else {
-                end = SDL_UCS4ToUTF8(cp, end);
-                column += cells(cp, column);
-            }
-        }
-        *end = 0;
+        const char *text = view.wrapped + view.starts[line];
         draw_text(text, a.x+9, a.y+9+(line-view.line)*LINE_HEIGHT, a.w-18, 0,
                   view.shown.kind == BINARY ? 0xa8b1cb : 0xc3cde9);
     }

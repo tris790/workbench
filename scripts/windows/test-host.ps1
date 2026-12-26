@@ -7,7 +7,7 @@ $local = Join-Path ([IO.Path]::GetTempPath()) $name
 $remote = if ($WslFolder) { Join-Path $WslFolder $name } else { Join-Path $local 'other' }
 $source = Join-Path $local 'source'
 $back = Join-Path $local 'return'
-$file = 'A & B ' + [char]0x03BB + '.txt'
+$file = 'A & B ' + [char]0x03BB + [char]0x6771 + [char]::ConvertFromUtf32(0x1F431) + '.txt'
 $start = [Diagnostics.ProcessStartInfo]::new()
 $start.FileName = (Resolve-Path -LiteralPath $Exe).Path
 $start.Arguments = '--script -'
@@ -52,6 +52,13 @@ try {
     if ($state.choices -notcontains 'Open' -or ($state.choices -match '^(Terminal|Editor|Compress|Decompress)$')) {
         throw 'Empty quickActions did not hide the default icons'
     }
+    $state = Read-WorkbenchState @('key Escape','preview on','wait',"select $file")
+    if ($state.preview -ne 'text') { throw 'Unicode filename preview failed' }
+    $state = Read-WorkbenchState @('compress','wait',"select $file.zip")
+    if ($state.preview -ne 'archive') { throw 'Unicode ZIP preview failed' }
+    $null = Read-WorkbenchState @('decompress')
+    $extracted = Join-Path (Join-Path $back "$file.zip.extracted") $file
+    if ([IO.File]::ReadAllText($extracted) -ne 'round trip') { throw 'Unicode ZIP round trip failed' }
     Write-Host 'Host integration checks passed'
 } finally {
     if ($app -and !$app.HasExited) {

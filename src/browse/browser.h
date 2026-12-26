@@ -6,7 +6,8 @@
 typedef enum { SORT_NAME, SORT_SIZE, SORT_DATE, SORT_KIND } Sort;
 
 typedef struct {
-    const char *name;
+    const char *name;  // Exact name for addressing the entry.
+    const char *label; // NFC for display and matching only.
     bool directory, symlink;
 } Entry;
 

@@ -29,6 +29,7 @@ extern service Native {
     fn width() -> i32 = "host_width"
     fn height() -> i32 = "host_height"
     fn read(key: [u8], id: u64, index: i32, mut data: [u8]) -> u64 = "host_read"
+    fn nfc(s: [u8], mut data: [u8]) -> u64 = "host_nfc"
     fn send(key: [u8], value: [u8]) -> bool = "host_send"
     fn request(id: u64, path: [u8], query: [u8], sort: i32, desc: bool, hidden: bool, refresh: bool) = "host_request"
     fn update(id: u64) -> bool = "host_update"
@@ -56,6 +57,8 @@ extern service Native {
     // Anchor labels at their left edge and vertical center, independent of display scale.
     fn text(s: [u8], x: i32, center_y: i32, w: i32, style: i32, color: u32) = "host_text"
     fn measure(s: [u8], style: i32) -> i32 = "host_measure"
+    fn caret(s: [u8], caret: u64, anchor: u64, box: Rect) -> i32 = "host_caret"
+    fn hit(s: [u8], x: i32) -> u64 = "host_hit"
     fn row(id: u64, index: i32, box: Rect, flags: i32) = "host_row"
     fn icon(name: [u8], file: [u8], box: Rect) = "host_icon"
     fn visual(box: Rect) = "host_visual"
@@ -70,6 +73,20 @@ priv fn fetch(key: str, id: u64, index: i32) -> str needs { Native } {
     let data = Vec.filled<u8>(n, 0)
     let used = Native.read(key, id, index, mut data.view_of_mut())
     std.text.from_utf8_lossy(data.view_of()[0..std.num.min(used, n)])
+}
+
+// Only comparison keys are normalized. The editor, file operations and
+// script protocol always retain the exact spelling supplied by the user.
+priv fn match_text(s: str) -> str needs { Native } {
+    if std.bytes.find_non_ascii(s,0,s.len()) == s.len() { return s.clone() }
+    let buf = Vec.filled<u8>(s.len(),0)
+    let n = Native.nfc(s,mut buf.view_of_mut())
+    if n == 0 { return s.clone() }
+    if n > buf.len() {
+        buf = Vec.filled<u8>(n,0)
+        let _ = Native.nfc(s,mut buf.view_of_mut())
+    }
+    std.text.from_utf8_slice(buf.view_of()[0..n]) ?? s.clone()
 }
 
 priv fn get(key: str) -> str needs { Native } { fetch(key, 0, 0) }

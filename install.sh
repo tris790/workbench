@@ -3,14 +3,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 case ${MSYSTEM:-$(uname -s)} in
     UCRT64)
-        deps=(make git unzip mingw-w64-ucrt-x86_64-{clang,lld,llvm-tools,pkgconf,sdl3,sdl3-ttf,ffmpeg,poppler,libarchive,librsvg})
+        deps=(make git unzip mingw-w64-ucrt-x86_64-{clang,lld,llvm-tools,pkgconf,sdl3,sdl3-ttf,ffmpeg,poppler,pango,libarchive,librsvg})
         pacman -T "${deps[@]}" >/dev/null || pacman -Sy --needed --noconfirm "${deps[@]}"
         platform=windows-x86_64
         export PATH="$PATH:$(cygpath -u "$LOCALAPPDATA")/Programs/Blood/bin"
         ;;
     Linux)
         platform=linux-$(uname -m)
-        modules=(sdl3 sdl3-ttf libavcodec libavformat libavutil libswresample libswscale poppler-glib cairo gio-unix-2.0 libarchive wayland-client xcb)
+        modules=(sdl3 sdl3-ttf libavcodec libavformat libavutil libswresample libswscale poppler-glib cairo pangocairo gio-unix-2.0 libarchive wayland-client xcb)
         ready() {
             local tool
             for tool in clang make curl pkg-config; do command -v "$tool" >/dev/null || return 1; done
@@ -18,11 +18,11 @@ case ${MSYSTEM:-$(uname -s)} in
         }
         if ! ready; then
             if command -v pacman >/dev/null; then
-                sudo pacman -S --needed clang make pkgconf sdl3 sdl3_ttf ffmpeg poppler-glib cairo glib2 libarchive librsvg wayland libxcb curl
+                sudo pacman -S --needed clang make pkgconf sdl3 sdl3_ttf ffmpeg poppler-glib cairo pango glib2 libarchive librsvg wayland libxcb curl
             elif command -v apt-get >/dev/null; then
                 sudo apt-get update
                 sudo apt-get install clang make curl pkg-config libsdl3-dev libsdl3-ttf-dev libavcodec-dev libavformat-dev \
-                    libavutil-dev libswresample-dev libswscale-dev libpoppler-glib-dev libcairo2-dev libglib2.0-dev libarchive-dev librsvg2-dev libwayland-dev libxcb1-dev
+                    libavutil-dev libswresample-dev libswscale-dev libpoppler-glib-dev libcairo2-dev libpango1.0-dev libglib2.0-dev libarchive-dev librsvg2-dev libwayland-dev libxcb1-dev
             elif command -v dnf >/dev/null; then
                 deps=(clang make curl pkgconf-pkg-config)
                 for module in "${modules[@]}" librsvg-2.0; do deps+=("pkgconfig($module)"); done

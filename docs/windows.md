@@ -86,7 +86,7 @@ If MSYS2 asks to restart, reopen UCRT64, finish the update, then run the followi
 
 ```bash
 pacman -S --needed make git zip \
-  mingw-w64-ucrt-x86_64-{clang,lld,llvm-tools,pkgconf,sdl3,sdl3-ttf,ffmpeg,poppler,libarchive,librsvg}
+  mingw-w64-ucrt-x86_64-{clang,lld,llvm-tools,pkgconf,sdl3,sdl3-ttf,ffmpeg,poppler,pango,libarchive,librsvg}
 export PATH="$PATH:$(cygpath -u "$LOCALAPPDATA")/Programs/Blood/bin"
 blood --version
 blood pkg fetch

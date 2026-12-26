@@ -9,7 +9,9 @@ priv fn score(names: [u8], offsets: [u32], query: [u8], mut scores: [i32]) -> bo
         let start = offsets[i].to_u64()
         let end = offsets[i + 1].to_u64()
         if start > end || end > names.len() { return false }
-        let limit = if end > start && names[end - 1] == 0 { end - 1 } else { end }
+        // Only match the normalized label. Any exact filesystem spelling
+        // stored after its terminator belongs to the same record.
+        let limit = std.bytes.find_byte(names,start,end,0)
         let result = matcher.score_only_folded(query, names[start..limit], .Fold)
         // A match across large gaps can have a negative score.
         scores[i] = if result is .Some(value) { value.to_i32() } else { std.i32.MIN }
@@ -40,4 +42,16 @@ test "scoring accepts Unicode and does not match across adjacent names" {
     assert ranks[1] == std.i32.MIN
     assert score("caféine", offsets, "fi", mut ranks)
     assert ranks[0] == std.i32.MIN && ranks[1] == std.i32.MIN
+}
+
+test "packed filenames only match their comparison label" {
+    let offsets: [u32; 3] = [0,7,9]
+    let scores: [i32; 2] = [0,0]
+    let names = "é\0é\0x\0"
+    assert score(names,offsets,"é",mut scores)
+    assert scores[0] > 0 && scores[1] == std.i32.MIN
+    assert score(names,offsets,"e",mut scores)
+    assert scores[0] == std.i32.MIN
+    assert score(names,offsets,"x",mut scores)
+    assert scores[1] > 0
 }

@@ -42,6 +42,10 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 
 A failed command such as a missing selection blocks further mutations until `recover`. Inspect `state.error` and the individual pane errors after every operation. A script that exits with an uncleared command failure returns status 1. Launches and directory I/O can report errors asynchronously. The protocol addresses the process you launched. It does not take over a different running instance.
 
+## Unicode checks
+
+On Linux, run `python3 scripts/test-unicode.py` after building. It needs Pillow and a filesystem that can store both composed and decomposed spellings of the same name. The test uses temporary files and SDL's dummy driver to check search, editing, clipboard text, preview rendering and ZIP contents. Scripts and JSON settings may start with a UTF-8 byte order mark.
+
 ## File drag checks
 
 Run `bash scripts/test-drag.sh` after building. It checks multi-selection, cancellation, list padding and clipboard preservation using temporary directories.

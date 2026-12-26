@@ -1,6 +1,7 @@
 // Runs on the file job worker. Only regular files and directories are portable
 // between the ZIP writer and the extractor. Never follow archived links.
 #include "core/filetypes.h"
+#include "archive_locale.h"
 #include <archive.h>
 #include <archive_entry.h>
 #include <glib.h>
@@ -44,7 +45,13 @@ static bool add_tree(struct archive *zip, const char *path) {
     struct archive *disk = archive_read_disk_new();
     archive_read_disk_set_symlink_physical(disk);
     archive_read_disk_set_behavior(disk, ARCHIVE_READDISK_NO_XATTR | ARCHIVE_READDISK_NO_ACL);
+#ifdef _WIN32
+    wchar_t *wide = native_path(path);
+    int status = wide ? archive_read_disk_open_w(disk, wide) : ARCHIVE_FATAL;
+    free(wide);
+#else
     int status = archive_read_disk_open(disk, path);
+#endif
     struct archive_entry *entry;
     while (status == ARCHIVE_OK && !stopped()) {
         status = archive_read_next_header(disk, &entry);
@@ -55,13 +62,28 @@ static bool add_tree(struct archive *zip, const char *path) {
             if (status != ARCHIVE_OK)
                 break;
         }
-        const char *full = archive_entry_pathname(entry);
-        if (!full || strncmp(full, path, prefix) || strchr(full + prefix, '\\')) {
+#ifdef _WIN32
+        const wchar_t *native = archive_entry_pathname_w(entry);
+        g_autofree char *full = native ? g_utf16_to_utf8((const gunichar2 *)native, -1, NULL, NULL, NULL) : NULL;
+        if (full && !windows_drop_path(full)) {
             SDL_SetError("Unsupported archive path");
             break;
         }
+#else
+        const char *full = archive_entry_pathname(entry);
+#endif
+        if (!full || !g_utf8_validate(full, -1, NULL) || strncmp(full, path, prefix) ||
+            strchr(full + prefix, '\\')) {
+            SDL_SetError("Unsupported archive path");
+            break;
+        }
+#ifdef _WIN32
+        g_autofree gunichar2 *relative = g_utf8_to_utf16(full + prefix, -1, NULL, NULL, NULL);
+        archive_entry_copy_pathname_w(entry, (const wchar_t *)relative);
+#else
         g_autofree char *relative = g_strdup(full + prefix);
         archive_entry_copy_pathname(entry, relative);
+#endif
         if (!portable_entry(entry) || !stream_entry(disk, zip, entry))
             break;
     }
@@ -73,8 +95,18 @@ static bool add_tree(struct archive *zip, const char *path) {
 
 static bool compress_selection(Job *job, const char *first, const char *output) {
     struct archive *zip = archive_write_new();
-    bool ok = archive_write_set_format_zip(zip) == ARCHIVE_OK &&
-              archive_write_open_filename(zip, output) == ARCHIVE_OK;
+    bool ok = archive_write_set_format_zip(zip) == ARCHIVE_OK;
+#ifdef _WIN32
+    // Encode wide entry names as UTF-8 independently of the Windows code page.
+    ok = ok && archive_write_set_format_option(zip, "zip", "hdrcharset", "UTF-8") == ARCHIVE_OK;
+    wchar_t *wide = native_path(output);
+    ok = ok && wide && archive_write_open_filename_w(zip, wide) == ARCHIVE_OK;
+    free(wide);
+#else
+    // A UTF-8 LC_CTYPE sets ZIP bit 11 without running the name through
+    // another charset conversion that can rewrite decomposed spellings.
+    ok = ok && archive_write_open_filename(zip, output) == ARCHIVE_OK;
+#endif
     if (!ok)
         archive_error(zip);
     for (int i = 0; ok && i < job->count; i++) {
@@ -108,8 +140,14 @@ static bool extract_archive(const char *path, const char *dir) {
     if (filter != ARCHIVE_FILTER_NONE)
         archive_read_support_format_raw(in);
     // A warning can indicate an external decompressor. Only allow built-in filters.
-    bool ok = archive_read_support_filter_by_code(in, filter) == ARCHIVE_OK &&
-              archive_read_open_filename(in, path, CHUNK) == ARCHIVE_OK;
+    bool ok = archive_read_support_filter_by_code(in, filter) == ARCHIVE_OK;
+#ifdef _WIN32
+    wchar_t *wide = native_path(path);
+    ok = ok && wide && archive_read_open_filename_w(in, wide, CHUNK) == ARCHIVE_OK;
+    free(wide);
+#else
+    ok = ok && archive_read_open_filename(in, path, CHUNK) == ARCHIVE_OK;
+#endif
     if (!ok)
         archive_error(in);
     if (ok)
@@ -123,8 +161,9 @@ static bool extract_archive(const char *path, const char *dir) {
             ok = archive_error(in);
             break;
         }
-        const char *name = archive_entry_pathname(entry);
-        if (!name || !*name || *name == '/' || strchr(name, '\\') || strchr(name, ':') ||
+        const char *name = archive_entry_pathname_utf8(entry);
+        if (!name || !g_utf8_validate(name, -1, NULL) || !*name || *name == '/' ||
+            strchr(name, '\\') || strchr(name, ':') ||
             !strcmp(name, "..") || !strncmp(name, "../", 3) || strstr(name, "/../") ||
             g_str_has_suffix(name, "/..")) {
             ok = SDL_SetError("Unsafe archive path");
@@ -142,7 +181,23 @@ static bool extract_archive(const char *path, const char *dir) {
             name = "data";
         }
         g_autofree char *dest = g_build_filename(dir, name, NULL);
+        // The archive reader or volume may normalize two spellings to the
+        // same name. NO_OVERWRITE can silently skip an empty second file.
+        if (archive_entry_filetype(entry) == AE_IFREG && g_file_test(dest, G_FILE_TEST_EXISTS)) {
+            ok = SDL_SetError("Archive contains conflicting filenames: %s", name);
+            break;
+        }
+#ifdef _WIN32
+        wchar_t *target = native_path(dest);
+        if (!target) {
+            ok = false;
+            break;
+        }
+        archive_entry_copy_pathname_w(entry, target);
+        free(target);
+#else
         archive_entry_copy_pathname(entry, dest);
+#endif
         archive_entry_set_perm(entry, archive_entry_filetype(entry) == AE_IFDIR ? 0700 : 0600);
         ok = stream_entry(in, out, entry);
     }
@@ -155,6 +210,7 @@ static bool extract_archive(const char *path, const char *dir) {
 
 // Build privately beside the destination and publish only a complete result.
 static bool archive_job(Job *job) {
+    g_auto(ArchiveLocale) locale = archive_locale();
     const char *first = job->next ? job->next(job->ctx) : job->sources[0];
     if (!first || !*filename(first) || remote(first))
         return SDL_SetError("Select a local file or folder");

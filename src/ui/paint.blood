@@ -13,29 +13,41 @@ priv fn fill(x: i32,y: i32,w: i32,h: i32,color: u32) needs { Native } {
     Native.fill(rect(x,y,w,h),color)
 }
 
-priv fn edit_origin(e: Edit, box: Rect) -> i32 needs { Native } {
-    box.x - std.num.max(0,Native.measure(e.text[0..e.caret],0)-box.w+4)
+priv fn caret_x(e: Edit) -> i32 needs { Native } {
+    Native.caret(e.text,e.caret,e.caret,Rect {})
+}
+
+priv fn edit_origin(x: i32, box: Rect) -> i32 {
+    box.x - std.num.max(0,x-box.w+4)
 }
 
 priv fn paint_edit(e: Edit, box: Rect, composition: str, placeholder: str) needs { Native } {
+    if composition=="" {
+        paint_buffer(e,box,placeholder)
+        return
+    }
+    // Show the pending IME replacement in context, including the suffix
+    // and the visual order of surrounding text. Only commit on text input.
+    let pending=e.clone()
+    let (start,_) = cut_points(e)
+    replace_text(mut pending,composition)
+    pending.anchor=start
+    paint_buffer(pending,box,placeholder)
+}
+
+priv fn paint_buffer(e: Edit, box: Rect, placeholder: str) needs { Native } {
     Native.clip(box)
-    let left = edit_origin(e,box)
-    let (lo,hi) = cut_points(e)
-    let x = left+Native.measure(e.text[0..e.caret],0)
+    let caret = caret_x(e)
+    let left = edit_origin(caret,box)
+    let x = left+caret
     let center = box.y+box.h/2
     let y = center-EDIT_HEIGHT/2
-    if lo != hi {
-        let start = left+Native.measure(e.text[0..lo],0)
-        fill(start,y,Native.measure(e.text[lo..hi],0),EDIT_HEIGHT,0x476397)
+    if e.caret != e.anchor {
+        let _ = Native.caret(e.text,e.caret,e.anchor,rect(left,y,box.w,EDIT_HEIGHT))
     }
-    if e.text == "" && composition == "" { text(placeholder,left+2,center,box.w-2,0x949cb5) }
-    // Let the clip rectangle cut off editable text. Keep the ellipsis outside it.
-    else { text(e.text,left,center,box.w+box.x-left+EDIT_HEIGHT,0xe3ebff) }
-    if composition != "" {
-        fill(x,y,box.w,EDIT_HEIGHT,0x272c40)
-        text(composition,x,center,box.w,0x92b9ff)
-        fill(x,y+EDIT_HEIGHT-1,Native.measure(composition,0),1,0x92b9ff)
-    }
+    if e.text == "" { text(placeholder,left+2,center,box.w-2,0x949cb5) }
+    // Shape the full edit buffer so scrolling cannot change the order of RTL runs.
+    else { text(e.text,left,center,Native.measure(e.text,0),0xe3ebff) }
     fill(x,y,1,EDIT_HEIGHT,0xd5e5ff)
     Native.ime(rect(x,y,1,EDIT_HEIGHT))
     Native.clip(Rect {})
@@ -64,9 +76,26 @@ priv fn paint_bar(a: App,p: Pane,hit: Hover) needs { Native } {
     let bar = path_layout(p.path,field.w) { s,style => Native.measure(s,style) }
     let center = b.y+BAR_HEIGHT/2
     let tint:u32 = if active { 0xb2c8ea } else { 0xa8b1cb }
-    let slash = if bar.prefix_w<bar.name_x { Native.measure("/",0) } else { 0 }
-    Native.text(p.path[0..bar.leaf],field.x,center,bar.name_x-slash,0,tint)
-    if slash>0 { text("/",field.x+bar.name_x-slash,center,slash,tint) }
+    // Each path component has its own bidirectional context. Adjacent
+    // right-to-left folder names must stay over their own click targets.
+    let start:u64=0
+    let left=field.x
+    let limit=field.x+bar.prefix_w
+    let slash=Native.measure("/",0)
+    while start<bar.leaf && left<limit {
+        let end=(p.path.find_from("/",start) ?? (bar.leaf-1))+1
+        let part=p.path[start..end]
+        let width=Native.measure(part,0)
+        if left+width<=limit { Native.text(part,left,center,width,0,tint) }
+        // Let the label renderer clip the last visible component and append an ellipsis.
+        else { Native.text(p.path[start..bar.leaf],left,center,limit-left+slash,0,tint) }
+        left+=width
+        start=end
+    }
+    if bar.prefix_w<bar.name_x {
+        if left==limit { text("…",left,center,slash,tint) }
+        text("/",field.x+bar.name_x-slash,center,slash,tint)
+    }
     Native.text(p.path[bar.leaf..p.path.len()],field.x+bar.name_x,center,field.w-bar.name_x,1,if active { 0x92b9ff } else { 0xd7dcee })
 }
 
@@ -116,7 +145,7 @@ priv fn paint_pane(a: App,p: Pane,hit: Hover) needs { Native } {
             Native.fill(thumb(p,row),if a.drag=="scroll" {0x92b9ff} else {0x45495f})
         }
     }
-    if p.query.text!="" {
+    if p.query.text!="" || (active && a.mode=="" && a.composition!="") {
         let field = filter_box(b)
         let y = field.y
         let center = y+BAR_HEIGHT/2
@@ -195,7 +224,10 @@ priv fn paint_overlay(mut a: App) needs { Native } {
             let box=rect(icon_x,yy,MENU_ROW,MENU_ROW)
             if hot { Native.fill(box,0x384769) }
             if item.tool!="Custom" || item.icon!="" { Native.icon(item.tool,item.icon,rect(icon_x+7,yy+7,16,16)) }
-            else { Native.text(item.label[0..item.label.next_grapheme(0)],icon_x+10,yy+MENU_ROW/2,18,1,0x92b9ff) }
+            else {
+                let initial=item.label[0..item.label.next_grapheme(0)]
+                Native.text(initial,icon_x+(MENU_ROW-Native.measure(initial,1))/2,yy+MENU_ROW/2,MENU_ROW,1,0x92b9ff)
+            }
             a.choices[i].box=box
             if hot {
                 let width=std.num.min(Native.width()-12,Native.measure(item.label,0)+16)

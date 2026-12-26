@@ -1,7 +1,8 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #endif
-#include <locale.h>
+#include "platform/archive_locale.h"
+#include <string.h>
 #include "internal.h"
 #include "core/filetypes.h"
 #include <archive.h>
@@ -15,7 +16,9 @@
 enum { LIST_LIMIT = 256, TEXT_LIMIT = 65536 };
 
 static PreviewContent message(PreviewKind kind, const char *text) {
-    return (PreviewContent){.kind = kind, .text = SDL_strdup(text)};
+    // Only display data may be repaired. Never use it as a filesystem path.
+    g_autofree char *valid = g_utf8_validate(text, -1, NULL) ? NULL : g_utf8_make_valid(text, -1);
+    return (PreviewContent){.kind = kind, .text = SDL_strdup(valid ? valid : text)};
 }
 
 typedef struct {
@@ -77,6 +80,7 @@ static la_int64_t seek_block(struct archive *archive, void *data, la_int64_t off
 }
 
 static PreviewContent archive_listing(const PreviewRequest *request, SDL_IOStream *io, const char *ext) {
+    g_auto(ArchiveLocale) locale = archive_locale();
     struct archive *a = archive_read_new();
     if (!a) return message(FAILED, "Cannot read archive");
     // A libarchive build without the codec may offer an external program
@@ -98,16 +102,6 @@ static PreviewContent archive_listing(const PreviewRequest *request, SDL_IOStrea
     archive_read_support_format_cpio(a);
     ArchiveReader reader = {.request = request, .io = io, .remaining = 32u << 20};
     Listing list = {.request = request};
-    // libarchive first translates archive names to LC_CTYPE, even when
-    // requesting UTF-8. Limit any locale change to the decoder thread.
-#ifdef _WIN32
-    _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
-    setlocale(LC_CTYPE, ".UTF8");
-#else
-    locale_t utf8 = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
-    if (!utf8) utf8 = newlocale(LC_CTYPE_MASK, "", (locale_t)0);
-    locale_t prior = utf8 ? uselocale(utf8) : (locale_t)0;
-#endif
     int status = archive_read_open2(a, &reader, NULL, read_block, skip_block, NULL);
     if (status == ARCHIVE_OK) {
         struct archive_entry *entry;
@@ -125,12 +119,6 @@ static PreviewContent archive_listing(const PreviewRequest *request, SDL_IOStrea
         }
     }
     archive_read_free(a);
-#ifndef _WIN32
-    if (utf8) {
-        uselocale(prior);
-        freelocale(utf8);
-    }
-#endif
     if (status < ARCHIVE_OK && !list.count) return message(FAILED, "Cannot read archive");
     if (status < ARCHIVE_OK) SDL_strlcat(list.text, "…", sizeof(list.text));
     return message(ARCHIVE, list.count ? list.text : "Empty archive");
@@ -234,14 +222,16 @@ static PreviewContent file_excerpt(SDL_IOStream *io, Uint64 size) {
         SDL_free(buf);
         return message(size ? FAILED : TEXT, size ? "Cannot read file" : "Empty file");
     }
+    bool truncated = size > n;
     if (n >= 2 && (!SDL_memcmp(buf, "\xff\xfe", 2) || !SDL_memcmp(buf, "\xfe\xff", 2))) {
-        n &= ~(size_t)1;
-        buf[n] = buf[n+1] = 0;
-        char *converted = SDL_iconv_string("UTF-8", buf[0] == (char)0xff ? "UTF-16LE" : "UTF-16BE",
-                                            buf + 2, n);
-        if (converted) {
+        gsize read, written;
+        g_autofree char *converted = g_convert(buf + 2, n - 2, "UTF-8",
+            buf[0] == (char)0xff ? "UTF-16LE" : "UTF-16BE", &read, &written, NULL);
+        if (converted && (truncated || read == n - 2) && !memchr(converted, 0, written)) {
             SDL_free(buf);
-            return (PreviewContent){.kind = TEXT, .text = converted};
+            char *text = NULL;
+            SDL_asprintf(&text, "%s%s", converted, truncated ? "\n…" : "");
+            return (PreviewContent){.kind = TEXT, .text = text};
         }
     }
     bool binary = false;
@@ -262,14 +252,18 @@ static PreviewContent file_excerpt(SDL_IOStream *io, Uint64 size) {
         SDL_free(buf);
         return message(BINARY, description);
     }
-    if (size > n) {
-        while (n && ((unsigned char)buf[n-1] & 0xc0) == 0x80) --n;
-        if (n && (unsigned char)buf[n-1] >= 0xc0) --n;
+    if (truncated) {
+        // A multibyte scalar ending exactly at the byte limit is complete.
+        const char *last = g_utf8_find_prev_char(buf, buf + n);
+        if (last && g_utf8_get_char_validated(last, buf + n - last) == (gunichar)-2)
+            n = (size_t)(last - buf);
         SDL_memcpy(buf+n, "\n…", 4);
         n += 4;
     }
     buf[n] = 0;
-    return (PreviewContent){.kind = TEXT, .text = buf};
+    PreviewContent content = message(TEXT, buf + (g_str_has_prefix(buf, "\xef\xbb\xbf") ? 3 : 0));
+    SDL_free(buf);
+    return content;
 }
 
 PreviewContent preview_decode(const PreviewRequest *request) {

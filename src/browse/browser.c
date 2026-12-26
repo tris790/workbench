@@ -423,11 +423,11 @@ int browser_count(Browser *b) {
 }
 
 Entry browser_entry(Browser *b, int position) {
-    if (position < 0 || position >= browser_count(b)) return (Entry){.name = ""};
+    if (position < 0 || position >= browser_count(b)) return (Entry){.name = "", .label = ""};
     int id = b->front->order[position];
     Directory *d = b->front->directory;
     Item *item = d->items + id;
-    return (Entry){filename(d, id), item->directory, item->symlink};
+    return (Entry){filename(d, id), display_name(d, id), item->directory, item->symlink};
 }
 
 Metadata browser_metadata(Browser *b, int position) {

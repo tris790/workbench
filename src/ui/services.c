@@ -2,6 +2,7 @@
 #include "core/filetypes.h"
 #include "platform/system.h"
 #include "preview/preview.h"
+#include <glib.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -146,23 +147,34 @@ static void flush_layout(void) {
     SDL_free(data);
 }
 
+static const char *skip_bom(const char *text) {
+    return g_str_has_prefix(text, "\xef\xbb\xbf") ? text + 3 : text;
+}
+
+static char *load_json(const char *path) {
+    size_t n;
+    char *data = SDL_LoadFile(path, &n);
+    if (!data) return NULL;
+    // Reject malformed UTF-8 and embedded NULs before any paths are decoded.
+    if (!g_utf8_validate(data, n, NULL)) {
+        SDL_free(data);
+        return NULL;
+    }
+    if (skip_bom(data) != data) memmove(data, data + 3, n - 3 + 1);
+    return data;
+}
+
 static int SDLCALL monitor(void *unused) {
     (void)unused;
     char *example = joined(SDL_GetBasePath(), "config.example.json");
-    defaults = example ? SDL_LoadFile(example, NULL) : NULL;
+    defaults = example ? load_json(example) : NULL;
     SDL_free(example);
     if (!ensure_config())
         publish(NOTICE, SDL_strdup("Could not create config.json · check the configuration folder"));
     SDL_PathInfo layout_info;
     if (SDL_GetPathInfo(layout_path, &layout_info) && layout_info.type == SDL_PATHTYPE_FILE &&
-        layout_info.size <= 16384) {
-        size_t n;
-        initial_layout = SDL_LoadFile(layout_path, &n);
-        if (initial_layout && memchr(initial_layout, 0, n)) {
-            SDL_free(initial_layout);
-            initial_layout = NULL;
-        }
-    }
+        layout_info.size <= 16384)
+        initial_layout = load_json(layout_path);
     // Resolve redirected/localized folders off the UI thread, before the first config event.
     downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
     pictures = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
@@ -176,14 +188,8 @@ static int SDLCALL monitor(void *unused) {
             char *data = NULL;
             if (!found)
                 data = SDL_strdup("{}");
-            else if (info.type == SDL_PATHTYPE_FILE && info.size < 262144) {
-                size_t n;
-                data = SDL_LoadFile(config_path, &n);
-                if (data && memchr(data, 0, n)) {
-                    SDL_free(data);
-                    data = NULL;
-                }
-            }
+            else if (info.type == SDL_PATHTYPE_FILE && info.size < 262144)
+                data = load_json(config_path);
             publish(CONFIG, data ? data : SDL_strdup("!"));
             prior = info;
             first = false;
@@ -233,19 +239,26 @@ static void deliver_reply(void) {
 static int SDLCALL commands(void *stream) {
     FILE *f = stream;
     char buf[65536];
+    bool first = true;
     while (fgets(buf, sizeof buf, f)) {
         size_t n = strcspn(buf, "\r\n");
         buf[n] = 0;
-        if (!n || *buf == '#')
+        const char *command = first ? skip_bom(buf) : buf;
+        first = false;
+        if (!*command || *command == '#')
             continue;
         if (n >= sizeof(buf) - 1) {
             fprintf(stderr, "Command too long\n");
             break;
         }
-        publish(COMMAND, SDL_strdup(buf));
+        if (!g_utf8_validate(command, -1, NULL)) {
+            publish(FAILURE, SDL_strdup("Invalid UTF-8 in script command"));
+            continue;
+        }
+        publish(COMMAND, SDL_strdup(command));
         // The controller can keep stdin open until the process exits. Another
         // fgets after quit would hold the stream lock during libc shutdown.
-        if (!strcmp(buf, "quit") || !strncmp(buf, "quit ", 5)) {
+        if (!strcmp(command, "quit") || !strncmp(command, "quit ", 5)) {
             if (f != stdin)
                 fclose(f);
             return 0;
@@ -405,6 +418,15 @@ static int SDLCALL run_app(void *data) {
     clear_launch(cmd);
     SDL_free(cmd);
     return 0;
+}
+
+uint64_t host_nfc(SLICE(s), uint8_t *out, size_t capacity) {
+    g_autofree char *normalized = g_utf8_normalize((const char *)s, s_len, G_NORMALIZE_NFC);
+    if (!normalized) return 0;
+    size_t length = strlen(normalized);
+    if (length <= capacity)
+        memcpy(out, normalized, length);
+    return length;
 }
 
 uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capacity) {

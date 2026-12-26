@@ -54,7 +54,7 @@ priv fn path_part(path: str, space: i32, x: i32, measure: (view str,i32) -> i32)
                 right = left
                 let i = start
                 while i<end && right<limit {
-                    let next = i+std.text.decode_char(path,i).len
+                    let next = path.next_grapheme(i)
                     let width = measure(path[i..next],style)
                     if right+width>limit { break }
                     right+=width
@@ -109,4 +109,12 @@ test "abbreviated paths skip the ellipsis and keep full UTF-8 targets" {
     }
     let last = path_part(path,110,60) { s,_ => s.char_count().to_i32()*10 }
     assert last==.Some(PathLink {x:60,w:50,end:path.len()})
+}
+
+test "abbreviation never exposes part of a joined emoji as a folder link" {
+    let path = "/A👩🏽‍💻BC/long/leaf"
+    // Only the A fits before the ellipsis, leaving one unused cell.
+    let part = path_part(path,90,15) { s,_ => s.str_width().to_i32()*10 }
+    assert part == .Some(PathLink {x:10,w:10,end:"/A👩🏽‍💻BC".len()})
+    assert path_part(path,90,25,{ s,_ => s.str_width().to_i32()*10 }).is_none()
 }

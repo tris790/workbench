@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "unicode.h"
 #include "preview/preview.h"
 #include "wb_core.h"
 #include <SDL3_ttf/SDL_ttf.h>
@@ -8,8 +9,8 @@
 #include <stdio.h>
 
 enum { REGULAR, SEMIBOLD, FONT_COUNT };
-enum { FONT_SIZE = 16, ADVANCE = 10, COLUMN_GAP = 12 };
-static TTF_Font *fonts[FONT_COUNT], *fallback;
+enum { COLUMN_GAP = 12 };
+static TTF_Font *fonts[FONT_COUNT];
 static float font_height;
 static SDL_Texture *atlas;
 static bool rows_drawn;
@@ -18,7 +19,6 @@ typedef struct {
     Uint32 ch;
     int style;
     SDL_FRect src;
-    float advance;
 } Glyph;
 static Glyph cache[4096];
 static unsigned capacity;
@@ -28,8 +28,7 @@ void draw_shutdown(void) {
         TTF_CloseFont(fonts[i]);
         fonts[i] = NULL;
     }
-    TTF_CloseFont(fallback);
-    fallback = NULL;
+    unicode_shutdown();
     SDL_DestroyTexture(atlas);
     atlas = NULL;
     memset(cache, 0, sizeof cache);
@@ -49,15 +48,7 @@ bool draw_init(SDL_Renderer *r, float s) {
         TTF_SetFontHinting(fonts[i], TTF_HINTING_NORMAL);
         TTF_SetFontKerning(fonts[i], false);
     }
-#ifdef _WIN32
-    const char *alt = "C:/Windows/Fonts/seguisym.ttf";
-#elif defined(__APPLE__)
-    const char *alt = "/System/Library/Fonts/PingFang.ttc";
-#else
-    const char *alt = "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc";
-#endif
     font_height = TTF_GetFontHeight(fonts[REGULAR]) / s;
-    fallback = TTF_OpenFont(alt, FONT_SIZE * s);
     cell = (int)ceilf(24 * s);
     columns = 2048 / cell;
     capacity = SDL_min(SDL_arraysize(cache), (unsigned)(columns * columns));
@@ -78,10 +69,8 @@ static Glyph *glyph(Uint32 ch, int style) {
     if (g->ch == ch && g->style == style)
         return g;
     TTF_Font *f = fonts[style];
-    if (!TTF_FontHasGlyph(f, ch) && fallback)
-        f = fallback;
     SDL_Surface *v = TTF_RenderGlyph_Blended(f, ch, (SDL_Color){255, 255, 255, 255});
-    *g = (Glyph){.style = style, .ch = ch, .advance = ADVANCE};
+    *g = (Glyph){.style = style, .ch = ch};
     if (v) {
         SDL_Surface *a = SDL_ConvertSurface(v, SDL_PIXELFORMAT_RGBA32);
         if (a) {
@@ -89,8 +78,6 @@ static Glyph *glyph(Uint32 ch, int style) {
                              SDL_min(cell, a->h)};
             SDL_UpdateTexture(atlas, &rect, a->pixels, a->pitch);
             SDL_RectToFRect(&rect, &g->src);
-            if (ch > 127 && v->w > 1.5f * g->advance * scale)
-                g->advance *= 2;
             SDL_DestroySurface(a);
         }
         SDL_DestroySurface(v);
@@ -140,60 +127,96 @@ void host_panel(const Rect *b) {
     }
 }
 
-int host_measure(SLICE(s), int style) {
-    float size = 0;
-    const char *t = (const char *)s;
-    while (s_len) {
-        Uint32 ch = SDL_StepUTF8(&t, &s_len);
-        if (!ch)
-            break;
-        size += ch < 128 ? ADVANCE : glyph(ch, style)->advance;
+unsigned text_cells(const char *s, size_t n, Uint8 *cells) {
+    for (size_t i = 0; i < n; ++i) {
+        if ((Uint8)s[i] >= 128 || s[i] == '\r')
+            return wb_cells((const uint8_t *)s, n, cells, cells ? n : 0);
     }
-    return (int)roundf(size);
+    if (cells)
+        memset(cells, 1, n);
+    return (unsigned)n;
+}
+
+int host_measure(SLICE(s), int style) {
+    (void)style;
+    return (int)text_cells((const char *)s, s_len, NULL) * ADVANCE;
 }
 int text_width(const char *s, int style) {
     return host_measure((const uint8_t *)s, strlen(s), style);
 }
 
+static void draw_glyph(Uint32 ch, int style, float x, float y) {
+    if (ch == ' ')
+        return;
+    Glyph *g = glyph(ch, style);
+    if (g->src.w) {
+        SDL_FRect dest = {roundf(x * scale) / scale, roundf(y * scale) / scale, g->src.w / scale,
+                          g->src.h / scale};
+        SDL_RenderTexture(renderer, atlas, &g->src, &dest);
+    }
+}
+
+// The atlas handles simple glyphs in the bundled fonts. Anything needing
+// composition, a wider advance or another font is shaped in context.
+bool needs_shaping(const char *s, size_t n, const Uint8 *cells, int style) {
+    const char *p = s;
+    while (n) {
+        size_t at = (size_t)(p - s);
+        if (cells[at] != 1)
+            return true;
+        if ((Uint8)*p < 128) {
+            ++p;
+            --n;
+        } else if (!TTF_FontHasGlyph(fonts[style], SDL_StepUTF8(&p, &n))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void label(const char *s, size_t n, float x, float y, float width, int style, uint32_t c,
                   const uint32_t *marks, uint32_t hits, const Rect *active) {
-    if (width <= 0 || !n)
+    int room = (int)((width + 0.5f) / ADVANCE);
+    if (room <= 0 || !n)
         return;
-    const char *t = s;
-    float limit = x + width;
-    ink(c);
-    bool emph = false;
-    while (n) {
-        size_t offset = (size_t)(t - s);
-        Uint32 ch = SDL_StepUTF8(&t, &n);
-        if (!ch)
-            break;
-        while (hits && *marks < offset) {
-            hits--;
-            marks++;
-        }
-        bool marked = hits && *marks == offset;
-        if (marked != emph) {
-            emph = marked;
-            ink(emph ? (active ? 0x101f3e : 0xb0d2ff) : c);
-        }
-        Glyph *g = glyph(ch, marked ? SEMIBOLD : style);
-        if (x + g->advance > limit + 0.5f)
-            break;
-        if (n && x + g->advance + ADVANCE > limit + 0.5f) {
-            g = glyph(0x2026, style);
-            ch = 0x2026;
-            n = 0;
-        }
-        if (g->src.w && ch != ' ') {
-            SDL_FRect dest = {roundf(x * scale) / scale, roundf(y * scale) / scale, g->src.w / scale,
-                              g->src.h / scale};
-            SDL_RenderTexture(renderer, atlas, &g->src, &dest);
-        }
-        if (marked && active)
-            fill(x, SDL_min(y + font_height - 1, active->y + active->h - 1), g->advance, 1, c);
-        x += g->advance;
+    Uint8 local[512], *cells = n <= sizeof local ? local : SDL_malloc(n);
+    if (!cells)
+        return;
+    int count = (int)text_cells(s, n, cells);
+    if (count > room) {
+        size_t end = 0;
+        count = 0;
+        while (end < n && count + cells[end] < room)
+            count += cells[end++];
+        n = end;
+        ink(c);
+        draw_glyph(0x2026, style, x + count * ADVANCE, y);
     }
+    if (count && !(needs_shaping(s, n, cells, style) &&
+                   draw_unicode(s, n, cells, count, x, y, font_height, style, c, marks, hits, active != NULL))) {
+        ink(c);
+        bool emph = false;
+        const char *t = s;
+        while (n) {
+            size_t offset = (size_t)(t - s);
+            Uint32 ch = SDL_StepUTF8(&t, &n);
+            while (hits && *marks < offset) {
+                hits--;
+                marks++;
+            }
+            bool marked = hits && *marks == offset;
+            if (marked != emph) {
+                emph = marked;
+                ink(emph ? (active ? 0x101f3e : 0xb0d2ff) : c);
+            }
+            draw_glyph(ch, marked ? SEMIBOLD : style, x, y);
+            if (marked && active)
+                fill(x, SDL_min(y + font_height - 1, active->y + active->h - 1), ADVANCE, 1, c);
+            x += cells[offset] * ADVANCE;
+        }
+    }
+    if (cells != local)
+        SDL_free(cells);
 }
 void host_text(SLICE(s), int x, int y, int w, int style, uint32_t rgb) {
     label((const char *)s, s_len, x, y - font_height * 0.5f, w, style, rgb, NULL, 0, NULL);
@@ -465,12 +488,12 @@ void host_row(uint64_t id, int i, const Rect *b, int flags) {
     }
     if (kind)
         right(type, &r, text_y, 7 * ADVANCE, sub);
-    uint32_t marks[512], hits = 0;
-    size_t n = strlen(entry.name);
+    uint32_t marks[1024], hits = 0;
+    size_t n = strlen(entry.label);
     if (*l->query)
-        hits =
-            wb_marks((const uint8_t *)l->query, strlen(l->query), (const uint8_t *)entry.name, n, marks, 512);
-    label(entry.name, n, name_x, text_y, r - name_x, REGULAR, active ? 0x151e32 : 0xd9ddef, marks, hits,
+        hits = wb_marks((const uint8_t *)l->query, strlen(l->query), (const uint8_t *)entry.label, n,
+                        marks, SDL_arraysize(marks));
+    label(entry.label, n, name_x, text_y, r - name_x, REGULAR, active ? 0x151e32 : 0xd9ddef, marks, hits,
           active ? b : NULL);
 }
 void host_visual(const Rect *b) {

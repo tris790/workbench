@@ -87,6 +87,10 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
         if key=="Escape" || key.ends_with("+Escape") { end_drag(mut a) }
         return
     }
+    if a.composition!="" {
+        if key=="Escape" { a.composition="" }
+        return
+    }
     if key=="Escape" {
         a.panes[id].enter_pending=false
         a.panes[id].following=""
@@ -97,7 +101,6 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
         else { action(mut a,"clear") }
         return
     }
-    if a.composition!="" { return }
     if a.mode!="" {
         if a.mode=="places" && (a.keys.get(key) ?? "")=="places" { dismiss(mut a);return }
         if key=="Enter" { accept(mut a);return }
@@ -148,16 +151,7 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
 }
 
 priv fn edit_click(mut e: Edit, box: Rect, x: i32, extend: bool) needs { Native } {
-    let width=x-edit_origin(e,box)
-    let at:u64=0
-    let distance:i32=0
-    while at<e.text.len() {
-        let next=e.text.next_grapheme(at)
-        let size=Native.measure(e.text[at..next],0)
-        if distance+size/2>width { break }
-        distance+=size
-        at=next
-    }
+    let at=Native.hit(e.text,x-edit_origin(caret_x(e),box))
     e.caret=at
     if !extend { e.anchor=at }
 }

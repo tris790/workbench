@@ -1,7 +1,7 @@
 # Blood compiles the application, Clang links the native SDL host.
 CC = clang
 WINDOWS ?= $(if $(filter UCRT64,$(MSYSTEM)),1,0)
-PACKAGES = sdl3 sdl3-ttf libavcodec libavformat libavutil libswresample libswscale poppler-glib cairo gio-2.0 libarchive
+PACKAGES = sdl3 sdl3-ttf libavcodec libavformat libavutil libswresample libswscale poppler-glib cairo pangocairo gio-2.0 libarchive
 ifeq ($(WINDOWS),1)
 BUILD ?= build-windows
 EXE = .exe

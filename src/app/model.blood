@@ -122,7 +122,7 @@ priv fn current(p: Pane) -> str {
 }
 
 priv fn request(mut p: Pane, hidden: bool, refresh: bool) needs { Native } {
-    Native.request(p.id, p.path, p.term, p.sort, p.desc, hidden, refresh)
+    Native.request(p.id, p.path, match_text(p.term), p.sort, p.desc, hidden, refresh)
     p.pending = true
 }
 

@@ -19,7 +19,7 @@ The app runs inside the Blood `wb_main` export. The C entry point initializes SD
 
 The SDL event loop accumulates consecutive pointer motion up to the next button, wheel or keyboard event. It keeps the latest absolute position and sums the relative movement for panning. The Blood UI skips repainting when a motion stays inside the same visual region. Adjacent drag samples still update geometry. Events, completed work and scrolling invalidate the next frame. The layout is a tree of splits whose leaves refer to independent pane records. Presets can park panes for reuse. The workspace is capped at 32 pane records.
 
-The renderer clips to the list inset and draws only visible rows plus a small margin. A bounded glyph atlas is shared by rows, metadata, dialogs and preview text. SDL textures stay on the UI thread. The preview engine maintains a 512-slot thumbnail cache, discards outdated loads, and requests a more detailed image when zoom exceeds the fit texture. An enlarged image is clipped before texture rendering.
+The renderer clips to the list inset and draws only visible rows plus a small margin. Blood supplies the grapheme boundaries and cell widths shared by editing, clipping and preview wrapping. Simple text uses a shared SDL_ttf glyph atlas. PangoCairo handles contextual shaping, bidirectional runs and system fonts with a cache of up to 128 visible line textures and 16 MiB of pixels. SDL textures stay on the UI thread. The preview engine maintains a 512-slot thumbnail cache, discards outdated loads, and requests a more detailed image when zoom exceeds the fit texture. An enlarged image is clipped before texture rendering.
 
 ## Browsing and selection
 
@@ -27,7 +27,7 @@ A folder session has its own worker, directory reader, cancellation revision and
 
 A selection holds a reference to its original ordering, an inclusive range and sparse name toggles. Select All avoids allocating one object per item. Copy and cut retain snapshots. A paste job constructs paths as it consumes the selection. Each transfer stages the copy, publishes without replacement, and verifies cross-volume move contents before removing source files. Jobs are serialized. Cancellation or a fault does not roll back earlier completed items.
 
-A directory has a hard limit of 4,194,304 entries or 128 MiB of packed names. Additional memory goes to metadata, indices, sorting and retained snapshots. Invalid UTF-8 names are skipped with a warning. The UI never substitutes a different valid filename for a malformed one. Copy Path limits clipboard text to 64 MiB.
+A directory has a hard limit of 4,194,304 entries or 128 MiB of packed names. Each record holds an NFC label for sorting, filtering and highlighting, followed by the original name if its bytes differ. File operations and selection use the original bytes. Additional memory goes to metadata, indices, sorting and retained snapshots. Invalid UTF-8 names are skipped with a warning. The UI never substitutes a different valid filename for a malformed one. Copy Path limits clipboard text to 64 MiB.
 
 ## Measurements on the development machine
 

@@ -42,14 +42,14 @@ Workbench saves window and pane layout in `layout.json` beside the default confi
 
 Use [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) with its matching standard library, Clang 16+, GNU Make and pkg-config.
 
-Install development packages for SDL 3.4+, SDL3_ttf, FFmpeg, Poppler GLib, Cairo, GLib/GIO and libarchive. Add librsvg for SVG previews.
+Install development packages for SDL 3.4+, SDL3_ttf, FFmpeg, Poppler GLib, Cairo, Pango, GLib/GIO and libarchive. Add librsvg for SVG previews.
 
 ### Linux
 
 Linux also requires GIO Unix, Wayland and XCB. On Arch Linux or EndeavourOS, install the native dependencies with pacman.
 
 ```sh
-sudo pacman -S --needed clang make pkgconf sdl3 sdl3_ttf ffmpeg poppler-glib cairo glib2 libarchive librsvg wayland libxcb
+sudo pacman -S --needed clang make pkgconf sdl3 sdl3_ttf ffmpeg poppler-glib cairo pango glib2 libarchive librsvg wayland libxcb
 ```
 
 From the repository root, fetch the pinned Blood dependency, build and run Workbench.

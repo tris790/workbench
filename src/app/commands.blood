@@ -110,15 +110,15 @@ priv fn device_choice(index: i32, places: bool) -> Choice needs { Native } {
     item
 }
 
-priv fn append_matches(mut result: Vec<Choice>, items: Vec<Choice>, query: str) {
+priv fn append_matches(mut result: Vec<Choice>, items: Vec<Choice>, query: str) needs { Native } {
     if query=="" {
         for item in items { result.push(item.clone()) }
         return
     }
     let labels: Vec<str> = []
-    for item in items { labels.push("${item.label} ${item.hint}") }
+    for item in items { labels.push(match_text("${item.label} ${item.hint}")) }
     let m = fuzzy.Matcher.new(.Insensitive)
-    for hit in m.rank_lines(query,labels.view_of(),labels.len(),.Fuzzy) {
+    for hit in m.rank_lines(match_text(query),labels.view_of(),labels.len(),.Fuzzy) {
         result.push(items[hit.index].clone())
     }
 }

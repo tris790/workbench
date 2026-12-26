@@ -15,7 +15,7 @@
 #include <string.h>
 
 static bool result(bool ok, char *error, int capacity) {
-    if (capacity > 0) SDL_strlcpy(error, ok ? "" : SDL_GetError(), (size_t)capacity);
+    if (capacity > 0) SDL_utf8strlcpy(error, ok ? "" : SDL_GetError(), (size_t)capacity);
     return ok;
 }
 
@@ -89,16 +89,16 @@ static bool phone_device(void *ctx, const char *name, bool directory, uint64_t s
     (void)directory;
     (void)size;
     (void)modified;
-    char path[1024];
-    SDL_snprintf(path, sizeof(path), "mtp:/%s", name);
-    Device *phone = add_device(ctx, "Phone", name, "Phone · MTP", path, false);
+    Devices *dev = ctx;
+    char path[sizeof dev->out->path];
+    if (SDL_snprintf(path, sizeof(path), "mtp:/%s", name) >= (int)sizeof path) return true;
+    Device *phone = add_device(dev, "Phone", name, "Phone · MTP", path, false);
     if (!phone) return false;
     // The MTP path contains a stable device ID. Show the friendly name in the menu.
     char *tag = strrchr(phone->label, '[');
     if (tag && tag > phone->label && tag[-1] == ' ' && strlen(tag) == 10 && tag[9] == ']') {
         tag[-1] = '\0';
         // Disambiguate identical models without putting IDs on every phone.
-        Devices *dev = ctx;
         for (Device *other = dev->out; other < phone; other++) {
             if (strcmp(other->label, phone->label) || strncmp(other->path, "mtp:/", 5)) continue;
             const char *id = strrchr(other->path, '[');

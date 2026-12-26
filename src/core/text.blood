@@ -1,0 +1,38 @@
+namespace workbench
+
+// Keep byte offsets into the original UTF-8. Only the first byte of each
+// grapheme carries an advance. A standalone control occupies a visible cell
+// in a filename. The preview handles line breaks and tabs separately.
+@export("wb_cells")
+pub fn wb_cells(bytes: [u8], mut cells: [u8]) -> u32 {
+    let s = std.text.from_utf8_slice(bytes) ?? return 0
+    let i: u64 = 0
+    let width: u32 = 0
+    while i < s.len() {
+        let cluster = s.cluster_in(i,s.len())
+        let advance = std.num.max(1,cluster.width)
+        if cells.len() >= s.len() {
+            cells[i] = advance.to_u8()
+            for j in i+1..cluster.end { cells[j] = 0 }
+        }
+        width += advance.to_u32()
+        i = cluster.end
+    }
+    width
+}
+
+test "layout keeps accents, flags and emoji sequences in the same cells as editing" {
+    let text = "aé界é👩🏽‍💻🇯🇵❤️"
+    let widths = Vec.filled<u8>(text.len(),99)
+    assert wb_cells(text,mut widths.view_of_mut()) == 11
+    let i: u64 = 0
+    let expected: Vec<u8> = [1,1,2,1,2,2,2]
+    for width in expected {
+        let next = walk(text,i,true,false)
+        assert walk(text,next,false,false) == i
+        assert widths[i] == width
+        for j in i+1..next { assert widths[j] == 0 }
+        i = next
+    }
+    assert i == text.len()
+}

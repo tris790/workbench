@@ -12,6 +12,7 @@
 #include "internal.h"
 #include "platform/system.h"
 #include <errno.h>
+#include <glib.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -92,22 +93,19 @@ Directory *directory_snapshot(const Directory *src) {
 static bool append(Directory *d, const char *name, Item item) {
     // Blood paths are UTF-8. Never publish a lossy replacement string that
     // could resolve to a different, valid file on the same POSIX volume.
-    const char *end = name;
-    while (*end) {
-        if ((unsigned char)*end < 128) {
-            ++end;
-            continue;
-        }
-        const char *start = end;
-        if (SDL_StepUTF8(&end, NULL) == SDL_INVALID_UNICODE_CODEPOINT && end == start + 1) {
-            SDL_strlcpy(d->error, "Skipped a name that cannot be represented in UTF-8", sizeof d->error);
-            return true;
-        }
+    const char *end;
+    if (!g_utf8_validate(name, -1, &end)) {
+        SDL_strlcpy(d->error, "Skipped a name that cannot be represented in UTF-8", sizeof d->error);
+        return true;
     }
-    size_t bytes = (size_t)(end - name) + 1;
+    g_autofree char *nfc = g_str_is_ascii(name) ? NULL : g_utf8_normalize(name, -1, G_NORMALIZE_NFC);
+    item.separate_name = nfc && strcmp(nfc, name);
+    size_t extra = item.separate_name ? strlen(nfc) + 1 : 0;
+    size_t bytes = (size_t)(end - name) + 1 + extra;
     if (!reserve(d, d->count + 1, d->bytes + bytes)) return false;
     d->items[d->count] = item;
-    memcpy(d->names + d->bytes, name, bytes);
+    if (extra) memcpy(d->names + d->bytes, nfc, extra);
+    memcpy(d->names + d->bytes + extra, name, bytes - extra);
     d->offsets[d->count++] = (uint32_t)d->bytes;
     d->bytes += bytes;
     d->offsets[d->count] = (uint32_t)d->bytes;
