@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Workbench
+GenericName=File Manager
+Comment=Browse folders in a tiled workspace
+Exec=workbench2 %f
+Icon=io.github.tris790.workbench2
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+StartupNotify=true

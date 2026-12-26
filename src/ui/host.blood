@@ -1,0 +1,80 @@
+namespace workbench
+
+// Logical screen coordinates, independent of backing pixel density.
+@repr(C) @derive(Copy)
+pub struct Rect {
+    x: i32 = 0
+    y: i32 = 0
+    w: i32 = 0
+    h: i32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct Input {
+    x: i32 = 0
+    y: i32 = 0
+    dx: i32 = 0
+    dy: i32 = 0
+    mods: i32 = 0
+    clicks: i32 = 0
+    wheel: f64 = 0.0
+}
+
+// The native layer owns window, immutable listings, worker and decoder handles.
+// No borrowed Blood slice outlives its call.
+extern service Native {
+    fn graphics() -> bool = "host_graphics"
+    fn poll(mut e: Input, delay: i32) -> i32 = "host_poll"
+    fn now() -> u64 = "host_now"
+    fn width() -> i32 = "host_width"
+    fn height() -> i32 = "host_height"
+    fn read(key: [u8], id: u64, index: i32, mut data: [u8]) -> u64 = "host_read"
+    fn send(key: [u8], value: [u8]) -> bool = "host_send"
+    fn request(id: u64, path: [u8], query: [u8], sort: i32, desc: bool, hidden: bool, refresh: bool) = "host_request"
+    fn update(id: u64) -> bool = "host_update"
+    fn count(id: u64) -> i32 = "host_count"
+    fn done(id: u64) -> bool = "host_done"
+    fn busy(id: u64) -> bool = "host_busy"
+    fn visible(id: u64, first: i32, count: i32) = "host_visible"
+    fn index(id: u64, name: [u8]) -> i32 = "host_index"
+    fn folder(id: u64, pos: i32) -> bool = "host_folder"
+    fn selection(id: u64, action: i32, start: i32, end: i32) = "host_selection"
+    fn picked(id: u64, pos: i32) -> bool = "host_picked"
+    fn single(id: u64) -> i32 = "host_single"
+    fn picks(id: u64) -> i32 = "host_picks"
+    fn act(id: u64, op: [u8], target: [u8]) -> bool = "host_act"
+    fn task() -> i32 = "host_task"
+    fn preview(op: [u8], value: f64, x: i32, y: i32) -> f64 = "host_preview"
+    fn devices() -> i32 = "host_devices"
+    fn begin() = "host_begin"
+    fn present() = "host_present"
+    fn fill(box: Rect, color: u32) = "host_fill"
+    fn panel(box: Rect) = "host_panel"
+    fn clip(box: Rect) = "host_clip"
+    fn text(s: [u8], x: i32, y: i32, w: i32, style: i32, color: u32) = "host_text"
+    fn measure(s: [u8], style: i32) -> i32 = "host_measure"
+    fn row(id: u64, index: i32, box: Rect, flags: i32) = "host_row"
+    fn icon(name: [u8], file: [u8], box: Rect) = "host_icon"
+    fn visual(box: Rect) = "host_visual"
+    fn cursor(shape: i32) = "host_cursor"
+    fn ime(box: Rect) = "host_ime"
+}
+
+priv fn fetch(key: str, id: u64, index: i32) -> str needs { Native } {
+    let bytes: [u8; 512] = [0; 512]
+    let n = Native.read(key, id, index, mut bytes)
+    if n <= 512 { return std.text.from_utf8_lossy(bytes[0..n]) }
+    let data = Vec.filled<u8>(n, 0)
+    let used = Native.read(key, id, index, mut data.view_of_mut())
+    std.text.from_utf8_lossy(data.view_of()[0..std.num.min(used, n)])
+}
+
+priv fn get(key: str) -> str needs { Native } { fetch(key, 0, 0) }
+
+priv fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
+    Rect { x, y, w: std.num.max(w, 0), h: std.num.max(h, 0) }
+}
+
+priv fn inside(r: Rect, x: i32, y: i32) -> bool {
+    x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
+}

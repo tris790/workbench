@@ -1,0 +1,15 @@
+# Run from the repository root. Only reads the checkout.
+cd src
+wait
+filter cr
+wait
+open
+wait
+filter core/score
+wait
+preview on
+wait
+state
+list
+metrics
+quit

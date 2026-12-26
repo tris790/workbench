@@ -1,0 +1,16 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct {
+    char label[256], detail[256], path[4096];
+    bool read_only;
+} Device;
+
+// Call on background threads. An empty path means no mounted filesystem.
+int devices(Device *out, int max_count);
+bool launch(const char *executable, const char **args, int count, char *error, int capacity);
+bool open_default(const char *path, char *error, int capacity);
+
+typedef bool (*MtpEmit)(void *ctx, const char *name, bool directory, uint64_t size, int64_t modified);
+bool mtp_list(const char *path, MtpEmit emit, void *ctx, char *error, int capacity);

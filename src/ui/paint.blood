@@ -1,0 +1,218 @@
+namespace workbench
+
+priv fn text(s: str,x: i32,y: i32,width: i32,color: u32) needs { Native } {
+    Native.text(s,x,y,width,0,color)
+}
+
+priv fn fill(x: i32,y: i32,w: i32,h: i32,color: u32) needs { Native } {
+    Native.fill(rect(x,y,w,h),color)
+}
+
+priv fn edit_origin(e: Edit, box: Rect) -> i32 needs { Native } {
+    box.x - std.num.max(0,Native.measure(e.text[0..e.caret],0)-box.w+4)
+}
+
+priv fn paint_edit(e: Edit, box: Rect, composition: str, placeholder: str) needs { Native } {
+    Native.clip(box)
+    let left = edit_origin(e,box)
+    let (lo,hi) = cut_points(e)
+    let x = left+Native.measure(e.text[0..e.caret],0)
+    let y = box.y+(box.h-16)/2
+    if lo != hi {
+        let start = left+Native.measure(e.text[0..lo],0)
+        fill(start,y-1,Native.measure(e.text[lo..hi],0),18,0x476397)
+    }
+    if e.text == "" && composition == "" { text(placeholder,left+2,y,box.w-2,0x949cb5) }
+    else { text(e.text,left,y,box.w+box.x-left,0xe3ebff) }
+    if composition != "" {
+        fill(x,y,box.w,17,0x272c40)
+        text(composition,x,y,box.w,0x92b9ff)
+        fill(x,y+16,Native.measure(composition,0),1,0x92b9ff)
+    }
+    fill(x,y,1,16,0xd5e5ff)
+    Native.ime(rect(x,y,1,16))
+    Native.clip(Rect {})
+}
+
+priv fn paint_bar(a: App,p: Pane) needs { Native } {
+    let b = p.box
+    let active = p.id == a.focus
+    let editing = active && a.mode=="path"
+    fill(b.x,b.y,b.w,28,if active { 0x272c40 } else { 0x232534 })
+    fill(b.x,b.y+27,b.w,1,if editing { 0x92b9ff } else if active { 0x526486 } else { 0x303243 })
+    if editing { paint_edit(a.edit,rect(b.x+10,b.y,b.w-20,27),a.composition,"");return }
+    let name = leaf(p.path)
+    let prefix = p.path[0..p.path.len()-name.len()].clone()
+    let end = Native.measure(name,1)
+    let space = std.num.max(0,b.w-20)
+    let width = std.num.min(Native.measure(prefix,0),std.num.max(0,space-end))
+    text(prefix,b.x+10,b.y+6,width,if active { 0xb2c8ea } else { 0xa8b1cb })
+    Native.text(name,b.x+10+width,b.y+6,space-width,1,if active { 0x92b9ff } else { 0xd7dcee })
+}
+
+priv fn thumb(p: Pane,row: i32) -> Rect needs { Native } {
+    let r = list_box(p)
+    let max_y = limit(p,row)
+    if max_y==0 { return Rect {} }
+    let length = std.num.min(r.h,std.num.max(24,r.h*r.h/(r.h+max_y)))
+    let y = (p.pos.offset.to_i64()*(r.h-length).to_i64()/max_y.to_i64()).to_i32()
+    rect(r.x+r.w+5,r.y+y,4,length)
+}
+
+priv fn paint_pane(a: App,p: Pane) needs { Native } {
+    let b = p.box
+    if b.w<20 || b.h<28 { return }
+    let active = p.id==a.focus
+    let row = a.settings.row
+    paint_bar(a,p)
+    let area = list_box(p)
+    let n = Native.count(p.id)
+    let start = std.num.max(0,p.pos.offset/row)
+    let rows = area.h/row+2
+    Native.visible(p.id,start,rows)
+    if area.w>0 && area.h>0 {
+        Native.clip(area)
+        let flags: i32 = (if active { 1 } else { 0 }) + (if a.settings.size { 4 } else { 0 }) +
+            (if a.settings.date { 8 } else { 0 }) + (if a.settings.kind { 16 } else { 0 }) +
+            (if a.settings.thumbs && !p.path.starts_with("mtp:/") { 32 } else { 0 })
+        let upto = std.num.min(n,start+rows)
+        let i = start
+        while i < upto {
+            let r = rect(area.x,area.y+i*row-p.pos.offset,area.w,row)
+            let hover = a.mode=="" && inside(r,a.mouse.x,a.mouse.y)
+            Native.row(p.id,i,r,if hover { flags+2 } else { flags })
+            i+=1
+        }
+        let err = fetch("error",p.id,0)
+        if n==0 || err!="" {
+            let msg = if err!="" { err.clone() } else if !Native.done(p.id) { "Loading…" }
+                else if p.query.text!="" { "No matches · Esc to clear" } else { "Empty folder" }
+            let y = if n==0 { area.y+8 } else { area.y+area.h-22 }
+            if n>0 { fill(area.x,y-3,area.w,24,0x272c40) }
+            text(msg,area.x+6,y,area.w-12,if err!="" { 0xffa6a4 } else { 0x959eb8 })
+        }
+        Native.clip(Rect {})
+        if inside(b,a.mouse.x,a.mouse.y) || a.drag=="scroll" {
+            Native.fill(thumb(p,row),if a.drag=="scroll" {0x92b9ff} else {0x45495f})
+        }
+    }
+    if p.query.text!="" {
+        let y = b.y+b.h-25
+        fill(b.x,y,b.w,25,0x262b40)
+        fill(b.x,y,b.w,1,0x5777aa)
+        Native.icon("Search","",rect(b.x+9,y+5,15,15))
+        if active && a.mode=="" { paint_edit(p.query,rect(b.x+30,y,b.w-39,25),a.composition,"") }
+        else { text(p.query.text,b.x+30,y+5,b.w-39,0xd9ddef) }
+    }
+}
+
+priv fn menu_rows() -> u64 needs { Native } {
+    std.num.clamp((Native.height()-68)/26,2,10).to_u64()
+}
+
+priv fn paint_overlay(mut a: App) needs { Native } {
+    let menu = a.mode=="context"
+    let palette = a.mode=="palette" || a.mode=="devices"
+    let w = std.num.min(Native.width()-12,if menu { 212 } else { 426 })
+    let visible = std.num.min(menu_rows(),std.num.max(1,a.choices.len()))
+    let h = if palette { 42+visible.to_i32()*26 } else { 64 }
+    if menu {
+        h=8
+        let icons=false
+        for item in a.choices {
+            if item.tool!="" { icons=true }
+            else { h+=if item.cmd=="-" { 7 } else { 24 } }
+        }
+        if icons { h+=34 }
+    }
+    let x = if menu { std.num.clamp(a.origin_x,3,Native.width()-w-3) } else { (Native.width()-w)/2 }
+    let y = if menu { std.num.clamp(a.origin_y,3,std.num.max(3,Native.height()-h-3)) } else { Native.height()/12 }
+    a.popup = rect(x,y,w,h)
+    Native.panel(a.popup)
+    let yy = y+4
+    if palette {
+        paint_edit(a.edit,rect(x+12,y,w-24,34),a.composition,if a.mode=="devices" { "Drives and devices…" } else { "Search commands…" })
+        fill(x+1,y+34,w-2,1,0x383b4e)
+        yy+=34
+        if a.choices.is_empty() {
+            text(if a.device_busy { "Looking for devices…" } else { "No results" },x+12,yy+5,w-24,0x959eb8)
+        }
+    } else if !menu {
+        let msg = if a.mode=="delete" { "Permanently delete ${Native.picks(a.focus)} selected?  Enter / Esc" }
+            else if a.mode=="mkdir" { "New directory" } else { "Rename" }
+        text(msg,x+12,y+9,w-24,if a.mode=="delete" { 0xffa6a4 } else { 0x92b9ff })
+        if a.mode=="delete" { text("This cannot be undone.",x+12,y+34,w-24,0xd9ddef) }
+        else { paint_edit(a.edit,rect(x+12,y+27,w-24,30),a.composition,"Name") }
+        return
+    }
+    let icon_x=x+6
+    for i in 0..a.choices.len() {
+        a.choices[i].box=Rect {}
+        if !menu && (i<a.top || i>=a.top+visible) { continue }
+        let item=a.choices[i].clone()
+        if item.cmd=="-" { fill(x+6,yy+3,w-12,1,0x424457); yy+=7; continue }
+        let hot=i==a.hot
+        if menu && item.tool!="" {
+            if icon_x==x+6 { fill(x+6,yy+3,w-12,1,0x424457);yy+=7 }
+            if icon_x+27>x+w { continue }
+            let box=rect(icon_x,yy,26,26)
+            if hot { Native.fill(box,0x384769) }
+            if item.tool!="Custom" || item.icon!="" { Native.icon(item.tool,item.icon,rect(icon_x+5,yy+5,16,16)) }
+            else { Native.text(item.label[0..item.label.next_grapheme(0)],icon_x+9,yy+5,16,1,0x92b9ff) }
+            a.choices[i].box=box
+            if hot {
+                let width=std.num.min(Native.width()-12,Native.measure(item.label,2)+16)
+                let left=std.num.min(Native.width()-width-6,icon_x)
+                let top=if yy+58<Native.height() { yy+30 } else { yy-30 }
+                Native.panel(rect(left,top,width,24))
+                Native.text(item.label,left+8,top+5,width-15,2,0xd9ddef)
+            }
+            icon_x+=28
+            continue
+        }
+        let height:i32=if menu { 24 } else { 26 }
+        let box=rect(x+4,yy,w-8,height)
+        a.choices[i].box=box
+        if hot { Native.fill(box,0x384769) }
+        let hint=std.num.min(w/2,Native.measure(item.hint,2))
+        text(item.label,x+12,yy+5,w-hint-31,if hot {0xeff4ff} else {0xd5dbf1})
+        Native.text(item.hint,x+w-hint-12,yy+5,hint,2,if hot {0xb9cbee} else {0x959eb8})
+        yy+=height
+    }
+}
+
+priv fn paint(mut a: App) needs { Native } {
+    Native.begin()
+    for t in a.tiles {
+        if t.axis>0 { Native.fill(t.line,if inside(divider(t),a.mouse.x,a.mouse.y) {0x92b9ff} else {0x383b4e}) }
+    }
+    for id in a.order { paint_pane(a,a.panes[id]) }
+    if a.preview {
+        let r=a.preview_box
+        Native.fill(r,0x1d1e2a)
+        fill(r.x,r.y,r.w,28,if a.preview_focus {0x272c40} else {0x232534})
+        fill(r.x,r.y,1,r.h,if a.drag=="preview-size" || (a.mouse.x-r.x).abs()<=4 {0x92b9ff} else {0x383b4e})
+        fill(r.x,r.y+27,r.w,1,if a.preview_focus {0x526486} else {0x303243})
+        text(a.panes[a.focus].pos.name,r.x+11,r.y+6,r.w-88,0xd7dcee)
+        text("×",r.x+r.w-20,r.y+6,15,0xa8b1cb)
+        if a.panes[a.focus].path.starts_with("mtp:/") {
+            text("Copy locally to preview",r.x+20,r.h/2,r.w-39,0x959eb8)
+        } else { Native.visual(rect(r.x+1,r.y+28,r.w-1,r.h-28)) }
+        if get("status")=="image" {
+            let pct=(Native.preview("scale",0.0,0,0)*100.0).round().to_i32()
+            Native.text("$pct%",r.x+r.w-70,r.y+7,44,2,0x959eb8)
+        }
+    }
+    if a.drop!="" { Native.fill(dock_box(a.panes[a.to].box,a.drop),0x447cabff) }
+    if a.mode!="" && a.mode!="path" { paint_overlay(mut a) }
+    if a.notice!="" || a.working {
+        let msg=if a.working { "${get("progress")}    Ctrl+. to cancel" } else { a.notice.clone() }
+        let w=std.num.min(Native.width()-24,Native.measure(msg,0)+26)
+        let x=(Native.width()-w)/2
+        let y=Native.height()-if a.panes[a.focus].query.text=="" { 44 } else { 65 }
+        Native.panel(rect(x,y,w,30))
+        text(msg,x+13,y+7,w-24,0xd9ddef)
+    }
+    Native.present()
+    a.dirty=false
+}

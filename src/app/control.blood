@@ -1,0 +1,134 @@
+namespace workbench
+
+@derive(std.Json)
+priv struct PaneInfo {
+    path: str
+    filter: str
+    cursor: str
+    selected: i32
+    rows: i32
+    offset: i32
+    busy: bool
+    error: str
+    bounds: Vec<i32>
+}
+
+@derive(std.Json)
+priv struct Snapshot {
+    panes: Vec<PaneInfo> = []
+    focus: u64
+    mode: str
+    edit: str
+    preview: str
+    zoom: i32
+    working: bool
+    message: str
+    error: str
+    config: str
+    rowHeight: i32
+    choices: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct RowInfo {
+    name: str
+    folder: bool
+    selected: bool
+}
+
+priv fn snapshot(a: App) -> str needs { Native } {
+    let s=Snapshot {
+        focus:where_is(a.order,a.focus)+1, mode:a.mode.clone(),edit:a.edit.text.clone(),
+        preview:if a.preview {get("status")} else {"off"},
+        zoom:(Native.preview("scale",0.0,0,0)*100.0).round().to_i32(),
+        working:a.working, message:if a.working {get("progress")} else {a.notice.clone()},
+        error:a.last_failure.clone(),config:get("config"),rowHeight:a.settings.row,
+    }
+    for id in a.order {
+        let p=a.panes[id]
+        let r=p.box
+        s.panes.push(PaneInfo {
+            path:p.path.clone(),filter:p.query.text.clone(),cursor:p.pos.name.clone(),
+            selected:Native.picks(id),rows:Native.count(id),offset:p.pos.offset,
+            busy:Native.busy(id), error:fetch("error",id,0),bounds:[r.x,r.y,r.w,r.h],
+        })
+    }
+    for item in a.choices { s.choices.push(item.label.clone()) }
+    std.json.encode(s)
+}
+
+priv fn entries(id:u64,args:str) -> str needs { Native } {
+    let (first,size)=split_command(args)
+    let rows:Vec<RowInfo>=[]
+    let n=Native.count(id).to_u64()
+    let start=std.num.min(n,std.num.parse_u64(first) ?? 0)
+    let count=std.num.min(4096,std.num.parse_u64(size) ?? 100)
+    for i in start..std.num.min(n,start+count) {
+        rows.push(RowInfo {name:fetch("name",id,i.to_i32()),folder:Native.folder(id,i.to_i32()),selected:Native.picked(id,i.to_i32())})
+    }
+    std.json.encode(rows)
+}
+
+priv fn output(value: str) needs { Native } { let _=Native.send("stdout",value) }
+
+priv fn automate(mut a: App, line: str) needs { Native } {
+    let (cmd,arg)=split_command(line)
+    let id=a.focus
+    if a.last_failure!="" && !(cmd is "state" | "list" | "quit" | "recover" | "metrics" | "wait" | "cancel") {
+        return
+    }
+    if cmd is "key" | "text" | "scroll" | "wheel" | "click" | "motion" | "filter" | "select" {
+        let _=Native.send("measure","")
+    }
+    if cmd=="recover" { a.last_failure="" }
+    else if cmd=="state" { output(snapshot(a)) }
+    else if cmd=="list" { output(entries(id,arg)) }
+    else if cmd=="commands" {
+        let list:Vec<str>=[]
+        for c in a.commands { list.push(c.cmd.clone()) }
+        output(std.json.encode(list))
+    } else if cmd=="metrics" { output(get("metrics")) }
+    else if cmd=="capture" { let _=Native.send("capture",arg);a.dirty=true }
+    else if cmd=="wait" {
+        let now=Native.now()
+        if arg=="" || arg=="idle" { a.waiting=true;a.deadline=now+60000 }
+        else { a.wait_until=now+std.num.min(3600000,std.num.parse_u64(arg) ?? 0) }
+    } else if cmd=="key" { key_down(mut a,arg) }
+    else if cmd=="text" { type_in(mut a,arg) }
+    else if cmd=="confirm" {
+        if a.mode=="delete" { accept(mut a) } else { reject(mut a,"No pending deletion") }
+    } else if cmd=="scroll" {
+        let lines=std.num.clamp(std.num.parse_i64(arg) ?? 0,-10000000,10000000)
+        let offset=std.num.clamp(a.panes[id].pos.target+lines.to_i32()*a.settings.row,0,limit(a.panes[id],a.settings.row))
+        a.panes[id].pos.target=offset
+        a.panes[id].pos.offset=offset
+        a.dirty=true
+    } else if cmd=="resize" {
+        let (node,ratio)=split_command(arg)
+        let i=std.num.parse_u64(node) ?? a.root
+        if i<a.tiles.len() && a.tiles[i].axis>0 {
+            a.tiles[i].ratio=std.num.clamp(std.num.parse_i64(ratio) ?? 500,80,920).to_i32()
+            layout(mut a)
+            a.dirty=true
+        }
+    } else if cmd is "click" | "right" | "down" | "motion" | "up" | "wheel" {
+        let (x,rest)=split_command(arg)
+        let (y,details)=split_command(rest)
+        let xx=std.num.clamp(std.num.parse_i64(x) ?? 0,-100000,100000).to_i32()
+        let yy=std.num.clamp(std.num.parse_i64(y) ?? 0,-100000,100000).to_i32()
+        let e=Input { x:xx,y:yy,dx:xx-a.mouse.x,dy:yy-a.mouse.y,clicks:1,wheel:std.num.parse_f64(details) ?? 0.0 }
+        dispatch(mut a,match cmd { "motion"=>6,"up"=>8,"right"=>9,"wheel"=>10,_=>7 },e)
+        if cmd=="click" { dispatch(mut a,8,e) }
+    } else {
+        if a.mode!="" { dismiss(mut a) }
+        action(mut a,line)
+    }
+}
+
+priv fn idle(a: App) -> bool needs { Native } {
+    if a.working || a.device_busy || Native.preview("busy",0.0,0,0)>0.0 { return false }
+    for id in a.order {
+        if Native.busy(id) || a.panes[id].pending || a.panes[id].pos.offset!=a.panes[id].pos.target { return false }
+    }
+    true
+}

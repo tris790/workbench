@@ -1,0 +1,15 @@
+#pragma once
+#include <SDL3/SDL.h>
+typedef struct {
+    int x, y, w, h;
+} Rect;
+typedef struct {
+    int x, y, dx, dy, mods, clicks;
+    double wheel;
+} Input;
+bool draw_init(SDL_Renderer *renderer, float scale);
+void draw_shutdown(void);
+void draw_text(const char *text, float x, float y, float width, int style, uint32_t rgb);
+int text_width(const char *text, int style);
+void host_fill(const Rect *box, uint32_t rgb);
+void host_present(void);

@@ -1,0 +1,168 @@
+namespace workbench
+
+@derive(Copy)
+priv struct Tile {
+    pane: u64 = 0
+    axis: i32 = 0
+    first: u64 = 0
+    second: u64 = 0
+    ratio: i32 = 500
+    box: Rect = Rect {}
+    line: Rect = Rect {}
+}
+
+priv fn place(mut a: App, index: u64, box: Rect) {
+    a.tiles[index].box = box
+    let t = a.tiles[index]
+    if t.axis == 0 {
+        a.panes[t.pane].box = box
+        a.order.push(t.pane)
+        return
+    }
+    let span = if t.axis == 1 { box.w } else { box.h }
+    let at = std.num.max(0, (span-1)*t.ratio/1000)
+    if t.axis == 1 {
+        a.tiles[index].line = rect(box.x+at,box.y,1,box.h)
+        place(mut a,t.first,rect(box.x,box.y,at,box.h))
+        place(mut a,t.second,rect(box.x+at+1,box.y,span-at-1,box.h))
+    } else {
+        a.tiles[index].line = rect(box.x,box.y+at,box.w,1)
+        place(mut a,t.first,rect(box.x,box.y,box.w,at))
+        place(mut a,t.second,rect(box.x,box.y+at+1,box.w,span-at-1))
+    }
+}
+
+priv fn layout(mut a: App) needs { Native } {
+    let w = Native.width()
+    let h = Native.height()
+    let side = if !a.preview { 0 } else if a.preview_width>0 { std.num.clamp(a.preview_width,150,std.num.max(150,w-170)) } else if w < 525 { w*68/100 } else { std.num.min(480,w*32/100) }
+    a.preview_box = rect(w-side,0,side,h)
+    a.order.clear()
+    let root = a.root
+    place(mut a,root,rect(0,0,if w < 525 { w } else { w-side },h))
+}
+
+priv fn slot(mut a: App, tile: Tile) -> u64 {
+    for i in 0..a.tiles.len() {
+        if a.tiles[i].axis < 0 {
+            a.tiles[i] = tile
+            return i
+        }
+    }
+    a.tiles.push(tile)
+    a.tiles.len()-1
+}
+
+priv fn add_pane(mut a: App, path: str) -> u64 needs { Native } {
+    let id = a.panes.len()
+    let p = Pane { id, cwd: path.clone(), path: path.clone() }
+    request(mut p,a.settings.hidden,false)
+    a.panes.push(move p)
+    id
+}
+
+priv fn preset(mut a: App, n: u64) needs { Native } {
+    let path = a.panes[a.focus].cwd.clone()
+    while a.panes.len() < n { let _ = add_pane(mut a,path) }
+    let list = a.order.clone()
+    for i in 0..a.panes.len() {
+        if !list.contains(i) { list.push(i) }
+    }
+    if !list.slice(0,n).contains(a.focus) { list.swap(0,where_is(list,a.focus)) }
+    a.tiles.clear()
+    for i in 0..n { a.tiles.push(Tile {pane: list[i]}) }
+    if n == 2 { a.tiles.push(Tile {axis: 1, first: 0, second: 1}) }
+    if n == 3 {
+        a.tiles.push(Tile {axis: 1, first: 1, second: 2})
+        a.tiles.push(Tile {axis: 1, first: 0, second: 3, ratio: 333})
+    }
+    if n == 4 {
+        a.tiles.push(Tile {axis: 1, first: 0, second: 1})
+        a.tiles.push(Tile {axis: 1, first: 2, second: 3})
+        a.tiles.push(Tile {axis: 2, first: 4, second: 5})
+    }
+    a.root = a.tiles.len()-1
+    layout(mut a)
+}
+
+priv fn where_is(list: Vec<u64>, value: u64) -> u64 {
+    for i in 0..list.len() { if list[i] == value { return i } }
+    0
+}
+
+priv fn tile_for(a: App, id: u64) -> u64 {
+    for i in 0..a.tiles.len() {
+        if a.tiles[i].axis == 0 && a.tiles[i].pane == id { return i }
+    }
+    a.root
+}
+
+priv fn detach(mut a: App, id: u64) {
+    let at = tile_for(a,id)
+    for i in 0..a.tiles.len() {
+        let t = a.tiles[i]
+        if t.axis > 0 && (t.first == at || t.second == at) {
+            let other = if t.first == at { t.second } else { t.first }
+            a.tiles[i] = a.tiles[other]
+            a.tiles[other].axis = -1
+            a.tiles[at].axis = -1
+            return
+        }
+    }
+}
+
+priv fn attach(mut a: App, id: u64, to: u64, edge: str) {
+    let at = tile_for(a,to)
+    let prior = a.tiles[at]
+    let old = slot(mut a,prior)
+    let next = slot(mut a,Tile {pane: id})
+    let before = edge == "left" || edge == "top"
+    a.tiles[at] = Tile {
+        axis: if edge == "left" || edge == "right" { 1 } else { 2 },
+        first: if before { next } else { old },
+        second: if before { old } else { next },
+    }
+}
+
+priv fn arrange(mut a: App, to: u64, edge: str) needs { Native } {
+    let id = a.focus
+    if to == id || !a.order.contains(to) { return }
+    if edge == "center" {
+        let i = tile_for(a,id)
+        let j = tile_for(a,to)
+        a.tiles.swap(i,j)
+    } else {
+        detach(mut a,id)
+        attach(mut a,id,to,edge)
+    }
+    layout(mut a)
+}
+
+priv fn split_pane(mut a: App, edge: str) needs { Native } {
+    let prior = a.focus
+    let next = a.panes[prior].cwd.clone()
+    let id = a.panes.len()
+    for i in 0..a.panes.len() {
+        if !a.order.contains(i) { id = i; break }
+    }
+    if id == a.panes.len() {
+        if id >= 32 { notify(mut a,"32 panes open"); return }
+        id = add_pane(mut a,next)
+    } else { navigate(mut a.panes[id],next,true,a.settings.hidden) }
+    attach(mut a,id,prior,edge)
+    a.focus = id
+    layout(mut a)
+}
+
+priv fn divider(t: Tile) -> Rect {
+    if t.axis == 1 { return rect(t.line.x-4,t.line.y,9,t.line.h) }
+    rect(t.line.x,t.line.y-4,t.line.w,9)
+}
+
+priv fn dock_box(r: Rect, edge: str) -> Rect {
+    if edge == "left" { return rect(r.x,r.y,r.w/2,r.h) }
+    if edge == "right" { return rect(r.x+r.w/2,r.y,r.w/2,r.h) }
+    if edge == "top" { return rect(r.x,r.y,r.w,r.h/2) }
+    if edge == "bottom" { return rect(r.x,r.y+r.h/2,r.w,r.h/2) }
+    r
+}

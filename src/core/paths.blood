@@ -1,0 +1,62 @@
+namespace workbench
+
+// Internally Windows paths keep the drive or UNC root, and use forward slashes.
+priv fn root_of(path: str) -> str {
+    if path.starts_with("mtp:/") { return "mtp:/" }
+    if path.len() >= 3 && path.byte(1) == ':' && path.byte(2) == '/' { return path[0..3].clone() }
+    if path.starts_with("//") {
+        let parts = path.split("/")
+        if parts.len() >= 4 { return "//${parts[2]}/${parts[3]}" }
+    }
+    "/"
+}
+
+priv fn leaf(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len()-1].clone()
+}
+
+priv fn parent(path: str) -> str {
+    let root = root_of(path)
+    if path.len() <= root.len() { return root }
+    let n = path.len() - leaf(path).len()
+    if n <= root.len() { return root }
+    path[0..n-1].clone()
+}
+
+priv fn join(dir: str, name: str) -> str {
+    if dir.ends_with("/") { return "$dir$name" }
+    "$dir/$name"
+}
+
+priv fn resolve(cwd: str, input: str, home: str, search: bool) -> str {
+    let base = cwd.clone()
+    let rest = input.clone()
+    if input == "~" { return home.clone() }
+    if input.starts_with("~/") {
+        base = home.clone()
+        rest = input[2..input.len()].clone()
+    } else if input.starts_with("/") || input.starts_with("mtp:/") || (input.len() >= 3 && input.byte(1) == ':' && input.byte(2) == '/') {
+        let root = root_of(input)
+        base = if root == "/" { if cwd.starts_with("mtp:/") { root_of(home) } else { root_of(cwd) } } else { root.clone() }
+        rest = input[root.len()..input.len()].clone()
+    }
+    for part in rest.split("/") {
+        if part == ".." || (search && part == ".") { base = parent(base) }
+        else if part != "" && part != "." { base = join(base, part) }
+    }
+    base
+}
+
+priv fn search_scope(cwd: str, input: str, home: str) -> (str, str) {
+    if input == "~" { return (home.clone(), "") }
+    let term = leaf(input)
+    let prefix = input[0..input.len()-term.len()]
+    (resolve(cwd, prefix, home, true), move term)
+}
+
+test "temporary scopes stop at the drive root" {
+    assert search_scope("C:/one/two", "./../foo", "C:/home") == ("C:/", "foo")
+    assert search_scope("/one/two", "~/foo", "/home") == ("/home", "foo")
+    assert parent("//nas/share/folder") == "//nas/share"
+}

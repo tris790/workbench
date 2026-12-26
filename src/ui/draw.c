@@ -1,0 +1,364 @@
+#include "bridge.h"
+#include "preview/preview.h"
+#include "wb_core.h"
+#include <SDL3_ttf/SDL_ttf.h>
+#include <string.h>
+#include <math.h>
+#include <time.h>
+#include <stdio.h>
+
+static TTF_Font *fonts[3], *fallback;
+static SDL_Texture *atlas;
+static bool rows_drawn;
+static int cell, columns;
+typedef struct {
+    Uint32 ch;
+    int style;
+    SDL_FRect src;
+    float advance;
+} Glyph;
+static Glyph cache[4096];
+static unsigned capacity;
+
+void draw_shutdown(void) {
+    for (int i = 0; i < 3; i++) {
+        TTF_CloseFont(fonts[i]);
+        fonts[i] = NULL;
+    }
+    TTF_CloseFont(fallback);
+    fallback = NULL;
+    SDL_DestroyTexture(atlas);
+    atlas = NULL;
+    memset(cache, 0, sizeof cache);
+}
+
+bool draw_init(SDL_Renderer *r, float s) {
+    if (atlas)
+        draw_shutdown();
+    for (int i = 0; i < 3; i++) {
+        char *path = NULL;
+        SDL_asprintf(&path, "%sassets/JetBrainsMono-%s.ttf", SDL_GetBasePath(),
+                     i == 1 ? "SemiBold" : "Regular");
+        fonts[i] = TTF_OpenFont(path, (i == 2 ? 11 : 12) * s);
+        SDL_free(path);
+        if (!fonts[i])
+            return false;
+        TTF_SetFontHinting(fonts[i], TTF_HINTING_LIGHT);
+        TTF_SetFontKerning(fonts[i], false);
+    }
+#ifdef _WIN32
+    const char *alt = "C:/Windows/Fonts/seguisym.ttf";
+#elif defined(__APPLE__)
+    const char *alt = "/System/Library/Fonts/PingFang.ttc";
+#else
+    const char *alt = "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc";
+#endif
+    fallback = TTF_OpenFont(alt, 12 * s);
+    cell = (int)ceilf(24 * s);
+    columns = 2048 / cell;
+    capacity = SDL_min(SDL_arraysize(cache), (unsigned)(columns * columns));
+    atlas = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, 2048, 2048);
+    SDL_SetTextureBlendMode(atlas, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(atlas, SDL_SCALEMODE_NEAREST);
+    return atlas != NULL;
+}
+
+static Glyph *glyph(Uint32 ch, int style) {
+    if (ch < 32)
+        ch = 0xfffd;
+    unsigned k = (ch * 2654435761u + (unsigned)style * 40503u) % capacity;
+    Glyph *g = &cache[k];
+    if (g->ch == ch && g->style == style)
+        return g;
+    TTF_Font *f = fonts[style];
+    if (!TTF_FontHasGlyph(f, ch) && fallback)
+        f = fallback;
+    SDL_Surface *v = TTF_RenderGlyph_Blended(f, ch, (SDL_Color){255, 255, 255, 255});
+    *g = (Glyph){.style = style, .ch = ch, .advance = style == 2 ? 6.6f : 7.2f};
+    if (v) {
+        SDL_Surface *a = SDL_ConvertSurface(v, SDL_PIXELFORMAT_RGBA32);
+        if (a) {
+            SDL_Rect rect = {(int)k % columns * cell, (int)k / columns * cell, SDL_min(cell, a->w),
+                             SDL_min(cell, a->h)};
+            SDL_UpdateTexture(atlas, &rect, a->pixels, a->pitch);
+            SDL_RectToFRect(&rect, &g->src);
+            if (ch > 127 && v->w > 11 * scale)
+                g->advance = 14.4f;
+            SDL_DestroySurface(a);
+        }
+        SDL_DestroySurface(v);
+    }
+    return g;
+}
+static void color(uint32_t c) {
+    SDL_SetRenderDrawColor(renderer, c >> 16, c >> 8, c, (c >> 24) ? (c >> 24) : 255);
+}
+static void ink(uint32_t c) {
+    SDL_SetTextureColorMod(atlas, c >> 16, c >> 8, c);
+}
+static void fill(float x, float y, float w, float h, uint32_t c) {
+    if (w <= 0 || h <= 0)
+        return;
+    color(c);
+    SDL_RenderFillRect(renderer, &(SDL_FRect){x, y, w, h});
+}
+void host_begin(void) {
+    rows_drawn = false;
+    SDL_SetRenderScale(renderer, scale, scale);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    color(0x1d1e2a);
+    SDL_RenderClear(renderer);
+}
+void host_present(void) {
+    capture_frame();
+    SDL_RenderPresent(renderer);
+    record_frame(rows_drawn);
+}
+void host_fill(const Rect *b, uint32_t c) {
+    fill(b->x, b->y, b->w, b->h, c);
+}
+void host_clip(const Rect *b) {
+    SDL_Rect r = {b->x, b->y, b->w, b->h};
+    SDL_SetRenderClipRect(renderer, b->w || b->h ? &r : NULL);
+}
+void host_panel(const Rect *b) {
+    for (int i = 7; i >= 0; i--)
+        fill(b->x - i, b->y + 3 - i, b->w + i * 2, b->h + i * 2, 0x10060614);
+    for (int i = 0; i < 2; i++) {
+        int x = b->x + i, y = b->y + i, w = b->w - i * 2, h = b->h - i * 2;
+        uint32_t c = i ? 0x242537 : 0x484d65;
+        fill(x + 3, y, w - 6, h, c);
+        fill(x + 1, y + 1, w - 2, h - 2, c);
+        fill(x, y + 3, w, h - 6, c);
+    }
+}
+
+int host_measure(SLICE(s), int style) {
+    float size = 0;
+    const char *t = (const char *)s;
+    while (s_len) {
+        Uint32 ch = SDL_StepUTF8(&t, &s_len);
+        if (!ch)
+            break;
+        size += ch < 128 ? (style == 2 ? 6.6f : 7.2f) : glyph(ch, style)->advance;
+    }
+    return (int)roundf(size);
+}
+int text_width(const char *s, int style) {
+    return host_measure((const uint8_t *)s, strlen(s), style);
+}
+
+static void label(const char *s, size_t n, float x, float y, float width, int style, uint32_t c,
+                  const uint32_t *marks, uint32_t hits, bool active) {
+    if (width <= 0 || !n)
+        return;
+    const char *t = s;
+    float limit = x + width;
+    ink(c);
+    bool emph = false;
+    while (n) {
+        size_t offset = (size_t)(t - s);
+        Uint32 ch = SDL_StepUTF8(&t, &n);
+        if (!ch)
+            break;
+        while (hits && *marks < offset) {
+            hits--;
+            marks++;
+        }
+        bool marked = hits && *marks == offset;
+        if (marked != emph) {
+            emph = marked;
+            ink(emph ? (active ? 0x101f3e : 0xb0d2ff) : c);
+        }
+        Glyph *g = glyph(ch, marked ? 1 : style);
+        if (x + g->advance > limit + 0.5f)
+            break;
+        if (n && x + g->advance + 6 > limit) {
+            g = glyph(0x2026, style);
+            n = 0;
+        }
+        if (g->src.w && ch != ' ') {
+            SDL_FRect dest = {roundf(x * scale) / scale, roundf(y * scale) / scale, g->src.w / scale,
+                              g->src.h / scale};
+            SDL_RenderTexture(renderer, atlas, &g->src, &dest);
+        }
+        if (marked && active)
+            fill(x, y + 15, g->advance, 1, c);
+        x += g->advance;
+    }
+}
+void host_text(SLICE(s), int x, int y, int w, int style, uint32_t rgb) {
+    label((const char *)s, s_len, x, y, w, style, rgb, NULL, 0, false);
+}
+void draw_text(const char *s, float x, float y, float w, int style, uint32_t rgb) {
+    label(s, strlen(s), x, y, w, style, rgb, NULL, 0, false);
+}
+
+static void icon(const char *name, const char *file, float x, float y, bool active) {
+    if (file && *file) {
+        SDL_Texture *tex = preview_thumbnail(file);
+        if (tex) {
+            SDL_RenderTexture(renderer, tex, NULL, &(SDL_FRect){x, y, 15, 15});
+            return;
+        }
+    }
+    if (!strcmp(name, "Folder")) {
+        fill(x + 1, y + 2, 6, 3, 0xd99c42);
+        fill(x, y + 3, 7, 9, 0xd99c42);
+        fill(x + 1, y + 4, 13, 9, 0xffe4a4);
+        fill(x, y + 6, 15, 6, 0xffcb70);
+        fill(x + 1, y + 12, 13, 1, 0xe7af56);
+        return;
+    }
+    uint32_t c = 0x8fb9fa;
+    if (*name == 'P')
+        c = 0xff858a;
+    if (*name == 'A')
+        c = name[1] == 'u' ? 0xe28dcc : 0xefb877;
+    if (*name == 'C' || *name == 'V')
+        c = 0xb69bf5;
+    if (active)
+        c = 0x21304a;
+    color(c);
+    if (!strcmp(name, "Split")) {
+        SDL_RenderRect(renderer, &(SDL_FRect){x + 1, y + 2, 13, 11});
+        fill(x + 8, y + 2, 1, 11, c);
+    } else if (!strcmp(name, "Eye")) {
+        SDL_RenderLines(renderer,
+                        (SDL_FPoint[]){{x, y + 7},
+                                       {x + 3, y + 4},
+                                       {x + 7, y + 3},
+                                       {x + 11, y + 4},
+                                       {x + 14, y + 7},
+                                       {x + 11, y + 10},
+                                       {x + 7, y + 11},
+                                       {x + 3, y + 10},
+                                       {x, y + 7}},
+                        9);
+        fill(x + 6, y + 6, 3, 3, c);
+    } else if (!strcmp(name, "Code")) {
+        SDL_RenderLines(renderer, (SDL_FPoint[]){{x + 4, y + 4}, {x + 1, y + 7}, {x + 4, y + 10}}, 3);
+        SDL_RenderLines(renderer, (SDL_FPoint[]){{x + 10, y + 4}, {x + 13, y + 7}, {x + 10, y + 10}}, 3);
+        SDL_RenderLine(renderer, x + 8, y + 2, x + 6, y + 12);
+    } else if (!strcmp(name, "Audio")) {
+        fill(x + 4, y + 3, 1, 9, c);
+        fill(x + 11, y + 2, 1, 9, c);
+        SDL_RenderLine(renderer, x + 4, y + 3, x + 11, y + 2);
+        SDL_RenderLine(renderer, x + 4, y + 5, x + 11, y + 4);
+        fill(x + 1, y + 10, 4, 3, c);
+        fill(x + 8, y + 9, 4, 3, c);
+    } else if (!strcmp(name, "Archive")) {
+        SDL_RenderRect(renderer, &(SDL_FRect){x + 2, y + 4, 11, 9});
+        SDL_RenderRect(renderer, &(SDL_FRect){x + 1, y + 2, 13, 4});
+        fill(x + 6, y + 8, 3, 1, c);
+    } else if (!strcmp(name, "Image") || !strcmp(name, "Video")) {
+        SDL_RenderRect(renderer, &(SDL_FRect){x + 1, y + 2, 13, 11});
+        if (*name == 'V')
+            SDL_RenderLines(
+                renderer, (SDL_FPoint[]){{x + 6, y + 5}, {x + 9, y + 7}, {x + 6, y + 9}, {x + 6, y + 5}}, 4);
+        else
+            SDL_RenderLines(
+                renderer,
+                (SDL_FPoint[]){
+                    {x + 2, y + 11}, {x + 6, y + 7}, {x + 9, y + 10}, {x + 11, y + 8}, {x + 13, y + 10}},
+                5);
+    } else if (!strcmp(name, "Search")) {
+        SDL_RenderLines(renderer,
+                        (SDL_FPoint[]){{x + 4, y + 2},
+                                       {x + 8, y + 2},
+                                       {x + 10, y + 4},
+                                       {x + 10, y + 8},
+                                       {x + 8, y + 10},
+                                       {x + 4, y + 10},
+                                       {x + 2, y + 8},
+                                       {x + 2, y + 4},
+                                       {x + 4, y + 2}},
+                        9);
+        SDL_RenderLine(renderer, x + 9, y + 9, x + 13, y + 13);
+    } else {
+        SDL_RenderLines(renderer,
+                        (SDL_FPoint[]){{x + 3, y + 1},
+                                       {x + 9, y + 1},
+                                       {x + 12, y + 4},
+                                       {x + 12, y + 13},
+                                       {x + 3, y + 13},
+                                       {x + 3, y + 1}},
+                        6);
+        fill(x + 9, y + 2, 1, 3, c);
+        fill(x + 9, y + 4, 3, 1, c);
+        fill(x + 5, y + 7, 5, 1, c);
+        fill(x + 5, y + 10, 4, 1, c);
+    }
+}
+void host_icon(SLICE(name), SLICE(file), const Rect *b) {
+    char *n = copy_str(name, name_len), *f = copy_str(file, file_len);
+    icon(n, f, b->x, b->y, false);
+    SDL_free(n);
+    SDL_free(f);
+}
+static void human(char *out, size_t n, uint64_t bytes) {
+    double v = (double)bytes;
+    const char *units[] = {"B", "KB", "MB", "GB", "TB", "PB", "EB"};
+    int unit = 0;
+    while (v >= 1024 && unit < 6) {
+        v /= 1024;
+        unit++;
+    }
+    SDL_snprintf(out, n, (unit && v < 100) ? "%.1f %s" : "%.0f %s", v, units[unit]);
+}
+static void right(const char *s, int *x, int y, int w, uint32_t c) {
+    int n = SDL_min(w, text_width(s, 2));
+    draw_text(s, *x - n, y, n + 1, 2, c);
+    *x -= w + 10;
+}
+void host_row(uint64_t id, int i, const Rect *b, int flags) {
+    rows_drawn = true;
+    Listing *l = &listings[id];
+    Entry entry = browser_entry(l->browser, i);
+    Metadata meta = browser_metadata(l->browser, i);
+    bool selected = host_picked(id, i), active = selected && (flags & 1);
+    if (selected || (flags & 2))
+        host_fill(b, active ? 0x8bb4fa : selected ? 0x30354c : 0x2b2e40);
+    int x = b->x + 5, y = b->y + (b->h - 16) / 2, r = b->x + b->w - 5;
+    const char *type = entry.directory ? "Folder" : browser_kind(entry.name);
+    char *file = NULL;
+    if ((flags & 32) && !strcmp(type, "Image"))
+        file = joined(l->path, entry.name);
+    icon(type, file, x, y, active);
+    SDL_free(file);
+    if (entry.symlink)
+        draw_text("↗", x + 7, y + 4, 12, 2, active ? 0x1d2232 : 0xeaf3ff);
+    uint32_t sub = active ? 0x253b61 : 0x959eb8;
+    char buf[64];
+    if ((flags & 8) && b->w > 265) {
+        buf[0] = 0;
+        if (meta.modified > 0) {
+            time_t ts = meta.modified;
+            struct tm t;
+#ifdef _WIN32
+            localtime_s(&t, &ts);
+#else
+            localtime_r(&ts, &t);
+#endif
+            strftime(buf, sizeof buf, b->w > 380 ? "%Y-%m-%d" : "%m-%d", &t);
+        }
+        right(buf, &r, y + 1, b->w > 380 ? 67 : 36, sub);
+    }
+    if ((flags & 4) && b->w > 172) {
+        buf[0] = 0;
+        if (!entry.directory && meta.size != UINT64_MAX)
+            human(buf, sizeof buf, meta.size);
+        right(buf, &r, y + 1, 54, sub);
+    }
+    if ((flags & 16) && b->w > 230)
+        right(type, &r, y + 1, 47, sub);
+    uint32_t marks[512], hits = 0;
+    size_t n = strlen(entry.name);
+    if (*l->query)
+        hits =
+            wb_marks((const uint8_t *)l->query, strlen(l->query), (const uint8_t *)entry.name, n, marks, 512);
+    label(entry.name, n, x + 22, y, r - x - 22, 0, active ? 0x151e32 : 0xd9ddef, marks, hits, active);
+}
+void host_visual(const Rect *b) {
+    preview_draw((SDL_FRect){b->x, b->y, b->w, b->h});
+}

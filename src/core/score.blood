@@ -1,0 +1,43 @@
+namespace workbench
+
+// A batch shares the matcher's Unicode folding decision and DP scratch.
+// The native caller owns the names and can cancel between batches.
+priv fn score(names: [u8], offsets: [u32], query: [u8], mut scores: [i32]) -> bool {
+    if offsets.len() != scores.len() + 1 { return false }
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    for i in 0..scores.len() {
+        let start = offsets[i].to_u64()
+        let end = offsets[i + 1].to_u64()
+        if start > end || end > names.len() { return false }
+        let limit = if end > start && names[end - 1] == 0 { end - 1 } else { end }
+        let result = matcher.score_only_folded(query, names[start..limit], .Fold)
+        // A match across large gaps can have a negative score.
+        scores[i] = if result is .Some(value) { value.to_i32() } else { std.i32.MIN }
+    }
+    true
+}
+
+@export("wb_score")
+pub fn wb_score(names: [u8], offsets: [u32], query: [u8], mut scores: [i32]) -> bool {
+    score(names, offsets, query, mut scores)
+}
+
+// Matches are byte indices, including all continuation bytes of each scalar.
+@export("wb_marks")
+pub fn wb_marks(query: [u8], name: [u8], mut positions: [u32]) -> u32 {
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let .Some(hit) = matcher.match_indices(query, name) else { return 0 }
+    if hit.positions.len() > positions.len() { return 0 }
+    for i in 0..hit.positions.len() { positions[i] = hit.positions[i].to_u32() }
+    hit.positions.len().to_u32()
+}
+
+test "scoring accepts Unicode and does not match across adjacent names" {
+    let offsets: [u32; 3] = [0, 5, 8]
+    let ranks: [i32; 2] = [0, 0]
+    assert score("caféine", offsets, "É", mut ranks)
+    assert ranks[0] > 0
+    assert ranks[1] == std.i32.MIN
+    assert score("caféine", offsets, "fi", mut ranks)
+    assert ranks[0] == std.i32.MIN && ranks[1] == std.i32.MIN
+}

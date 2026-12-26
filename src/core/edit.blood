@@ -1,0 +1,79 @@
+namespace workbench
+
+priv struct Edit {
+    text: str = ""
+    caret: u64 = 0
+    anchor: u64 = 0
+}
+
+priv fn editor(text: str, select: bool) -> Edit {
+    Edit { text: text.clone(), caret: text.len(), anchor: if select { 0 } else { text.len() } }
+}
+
+priv fn cut_points(e: Edit) -> (u64,u64) {
+    (std.num.min(e.caret, e.anchor), std.num.max(e.caret, e.anchor))
+}
+
+priv fn replace_text(mut e: Edit, value: str) {
+    let (a,b) = cut_points(e)
+    let next = "${e.text[0..a]}$value${e.text[b..e.text.len()]}"
+    if next.len() > 65535 { return }
+    e.text = move next
+    e.caret = a + value.len()
+    e.anchor = e.caret
+}
+
+priv fn delimiter(s: str, i: u64) -> bool {
+    i == s.len() || s.byte(i) is '/' | '\\' | ' ' | '.' | '-' | '_'
+}
+
+priv fn walk(s: str, start: u64, right: bool, word: bool) -> u64 {
+    let i = start
+    if right {
+        if i < s.len() { i = s.next_grapheme(i) }
+        if word {
+            while !delimiter(s, i) { i = s.next_grapheme(i) }
+            while i < s.len() && delimiter(s, i) { i = s.next_grapheme(i) }
+        }
+    } else {
+        if i > 0 { i = s.prev_grapheme(i) }
+        if word {
+            while i > 0 && delimiter(s, i) { i = s.prev_grapheme(i) }
+            while i > 0 && !delimiter(s, s.prev_grapheme(i)) { i = s.prev_grapheme(i) }
+        }
+    }
+    i
+}
+
+priv fn edit_key(mut e: Edit, key: str) -> bool needs { Native } {
+    let (lo,hi) = cut_points(e)
+    if key == "Ctrl+A" {
+        e.anchor = 0
+        e.caret = e.text.len()
+    } else if key == "Ctrl+C" || key == "Ctrl+X" {
+        if lo != hi {
+            let copied = Native.send("clipboard", e.text[lo..hi])
+            if copied && key == "Ctrl+X" { replace_text(mut e, "") }
+        }
+    } else if key == "Ctrl+V" {
+        replace_text(mut e, get("clipboard").replace("\n","").replace("\r",""))
+    } else {
+        let ctrl = key.contains("Ctrl+")
+        let shift = key.contains("Shift+")
+        let k = key.replace("Ctrl+","").replace("Shift+","")
+        if k == "Delete" || k == "Backspace" {
+            if lo == hi { e.anchor = walk(e.text,e.caret,k == "Delete",ctrl) }
+            replace_text(mut e, "")
+        } else {
+            if k == "Home" { e.caret = 0 }
+            else if k == "End" { e.caret = e.text.len() }
+            else if k == "Left" || k == "Right" {
+                e.caret = if lo != hi && !shift && !ctrl {
+                    if k == "Left" { lo } else { hi }
+                } else { walk(e.text,e.caret,k == "Right",ctrl) }
+            } else { return false }
+            if !shift { e.anchor = e.caret }
+        }
+    }
+    true
+}

@@ -1,0 +1,54 @@
+#pragma once
+#include "browse/browser.h"
+#include "draw.h"
+#define PANES 32
+typedef struct {
+    Browser *view;
+    int start, end, count;
+    char **toggles;
+    int changes;
+} Selection;
+typedef struct {
+    Browser *browser;
+    char *path, *query;
+    Selection selection, saved;
+} Listing;
+extern Listing listings[PANES];
+extern SDL_Window *window;
+extern SDL_Renderer *renderer;
+extern float scale;
+extern const char *config_path, *startup_dir;
+extern char *event_text;
+extern bool scripting;
+#define SLICE(x) const uint8_t *x, size_t x##_len
+#define IS(x, literal) (x##_len == sizeof(literal) - 1 && !memcmp(x, literal, sizeof(literal) - 1))
+static inline char *copy_str(const uint8_t *s, size_t n) {
+    char *v = SDL_malloc(n + 1);
+    if (!v)
+        SDL_OutOfMemory();
+    else {
+        if (n)
+            SDL_memcpy(v, s, n);
+        v[n] = 0;
+    }
+    return v;
+}
+static inline char *joined(const char *dir, const char *name) {
+    char *out = NULL;
+    SDL_asprintf(&out, "%s%s%s", dir, dir[0] && dir[SDL_strlen(dir) - 1] == '/' ? "" : "/", name);
+    return out;
+}
+bool host_picked(uint64_t id, int i);
+void services_start(void);
+void services_stop(void);
+int service_event(SDL_Event *event);
+void read_script(void *file);
+void record_frame(bool rows);
+const char *task_message(void);
+void task_cancel(void);
+void listings_shutdown(void);
+void queue_capture(char *path);
+void capture_frame(void);
+const char *metrics(void);
+const char *selection_path(uint64_t id, int index);
+void mark_command(void);

@@ -1,0 +1,377 @@
+namespace workbench
+
+priv fn dismiss(mut a: App) {
+    a.mode=""
+    a.edit=Edit {}
+    a.composition=""
+    a.choices.clear()
+    a.top=0
+    a.hot=0
+    a.dirty=true
+}
+
+priv fn step_choice(mut a: App, prior: bool) needs { Native } {
+    let n=a.choices.len()
+    for _ in 0..n {
+        a.hot=if prior { (a.hot+n-1)%n } else { (a.hot+1)%n }
+        if a.choices[a.hot].cmd!="-" { break }
+    }
+    if a.mode!="context" {
+        let size=menu_rows()
+        if a.hot<a.top { a.top=a.hot }
+        if a.hot>=a.top+size { a.top=a.hot+1-size }
+    }
+}
+
+priv fn accept(mut a: App) needs { Native } {
+    let mode=a.mode.clone()
+    let value=a.edit.text.clone()
+    if (mode is "delete" | "rename" | "context") && (a.dialog_count!=Native.picks(a.focus) || a.dialog_name!=a.panes[a.focus].pos.name) {
+        dismiss(mut a)
+        reject(mut a,"Selection changed · choose the action again")
+        return
+    }
+    if mode=="delete" {
+        do_file(mut a,"delete","")
+        dismiss(mut a)
+    } else if mode=="path" {
+        dismiss(mut a)
+        browse_to(mut a,value)
+    } else if mode=="rename" || mode=="mkdir" {
+        if value=="" { notify(mut a,"Enter a name");return }
+        do_file(mut a,mode,value)
+        if a.working { dismiss(mut a) }
+    } else if a.hot<a.choices.len() {
+        let line=a.choices[a.hot].cmd.clone()
+        if line=="-" { return }
+        dismiss(mut a)
+        action(mut a,line)
+    }
+}
+
+priv fn type_in(mut a: App, s: str) needs { Native } {
+    if s=="" || s.contains("\0") { return }
+    a.composition=""
+    a.dirty=true
+    if a.mode=="" {
+        if a.panes[a.focus].query.text=="" && s==" " { return }
+        if a.panes[a.focus].enter_pending {
+            if a.panes[a.focus].following.len()+s.len()<65536 { a.panes[a.focus].following.push(s) }
+            return
+        }
+        let q=a.panes[a.focus].query.clone()
+        if a.panes[a.focus].boundary && q.caret==q.text.len() && q.caret==q.anchor && !s.starts_with("/") {
+            replace_text(mut q,"/")
+        }
+        replace_text(mut q,s)
+        filter(mut a.panes[a.focus],q,a.home,a.settings.hidden)
+    } else if a.mode!="context" && a.mode!="delete" {
+        replace_text(mut a.edit,s)
+        if a.mode is "palette" | "devices" { choices(mut a) }
+    }
+}
+
+priv fn key_down(mut a: App, key: str) needs { Native } {
+    a.dirty=true
+    let id=a.focus
+    let row=a.settings.row
+    if key=="Escape" {
+        a.panes[id].enter_pending=false
+        a.panes[id].following=""
+        if a.drag!="" { a.drag="";a.drop="" }
+        else if a.mode!="" { dismiss(mut a) }
+        else if a.panes[id].query.text!="" { filter(mut a.panes[id],Edit {},a.home,a.settings.hidden) }
+        else if a.preview { action(mut a,"preview off") }
+        else { action(mut a,"clear") }
+        return
+    }
+    if a.composition!="" { return }
+    if a.mode!="" {
+        if key=="Enter" { accept(mut a);return }
+        if a.mode is "context" | "devices" | "palette" {
+            if key is "Up" | "Shift+Tab" | "Down" | "Tab" { step_choice(mut a,key=="Up" || key=="Shift+Tab");return }
+            if a.mode=="context" { return }
+        }
+        if a.mode!="delete" && edit_key(mut a.edit,key) && (a.mode=="palette" || a.mode=="devices") { choices(mut a) }
+        return
+    }
+    let shift=key.starts_with("Shift+")
+    let k=key.replace("Shift+","")
+    let searching=a.panes[id].query.text!=""
+    if a.preview && a.preview_focus && !searching {
+        if key=="Space" { action(mut a,"play");return }
+        if key=="Left" || key=="Right" {
+            let _=Native.preview("seek",if key=="Left" {-5.0} else {5.0},0,0)
+            return
+        }
+    }
+    if k is "Down" | "Up" | "Home" | "End" | "PageDown" | "PageUp" {
+        let total=Native.count(id)
+        let rows=std.num.max(1,list_box(a.panes[id]).h/row)
+        let i=a.panes[id].pos.index
+        let to=match k {
+            "Home"=>0,"End"=>total-1,"PageUp"=>i-rows,"PageDown"=>i+rows,
+            "Up"=>i-1,_=>i+1,
+        }
+        pick(mut a.panes[id],std.num.max(0,to),shift,false,row)
+        return
+    }
+    if searching {
+        if key=="Space" { return }
+        let q=a.panes[id].query.clone()
+        if edit_key(mut q,key) {
+            if q.text==a.panes[id].query.text { a.panes[id].query=move q }
+            else { filter(mut a.panes[id],q,a.home,a.settings.hidden) }
+            return
+        }
+    }
+    if key=="Ctrl+Space" && !a.preview {
+        let at=a.panes[id].pos.index
+        if at>=0 { pick(mut a.panes[id],at,false,true,row) }
+        return
+    }
+    let cmd=a.keys.get(key) ?? ""
+    if cmd!="" { action(mut a,cmd) }
+}
+
+priv fn edit_click(mut e: Edit, box: Rect, x: i32, extend: bool) needs { Native } {
+    let width=x-edit_origin(e,box)
+    let at:u64=0
+    let distance:i32=0
+    while at<e.text.len() {
+        let next=e.text.next_grapheme(at)
+        let size=Native.measure(e.text[at..next],0)
+        if distance+size/2>width { break }
+        distance+=size
+        at=next
+    }
+    e.caret=at
+    if !extend { e.anchor=at }
+}
+
+priv fn path_box(b: Rect) -> Rect { rect(b.x+10,b.y,b.w-20,27) }
+
+priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
+    let x=e.x
+    let y=e.y
+    let shift=(e.mods&1)!=0
+    a.mouse=e
+    a.drag=""
+    a.dirty=true
+    if a.mode!="" {
+        if a.mode=="path" {
+            let b=path_box(a.panes[a.focus].box)
+            if inside(b,x,y) && !right {
+                if e.clicks==2 { a.edit.anchor=0;a.edit.caret=a.edit.text.len() }
+                else { edit_click(mut a.edit,b,x,shift) }
+                a.drag="edit"
+                return
+            }
+        } else if inside(a.popup,x,y) {
+            for i in 0..a.choices.len() {
+                if inside(a.choices[i].box,x,y) { a.hot=i;accept(mut a);return }
+            }
+            if a.mode!="delete" && a.mode!="context" {
+                edit_click(mut a.edit,rect(a.popup.x+12,a.popup.y,a.popup.w-24,30),x,shift)
+            }
+            return
+        }
+        let modal=a.mode!="path"
+        dismiss(mut a)
+        if modal { return }
+    }
+    a.origin_x=x
+    a.origin_y=y
+    if a.preview && (x-a.preview_box.x).abs()<=4 && !right {
+        if e.clicks==2 { a.preview_width=0;layout(mut a) }
+        else { a.drag="preview-size" }
+        return
+    }
+    if a.preview && inside(a.preview_box,x,y) {
+        a.preview_focus=true
+        if y<28 { action(mut a,"preview off") }
+        else if get("status")=="image" {
+            if e.clicks==2 { action(mut a,"zoom fit") }
+            else { a.drag="pan" }
+        } else { action(mut a,"play") }
+        return
+    }
+    a.preview_focus=false
+    for i in 0..a.tiles.len() {
+        if a.tiles[i].axis>0 && inside(divider(a.tiles[i]),x,y) && !right {
+            if e.clicks==2 { a.tiles[i].ratio=500;layout(mut a) }
+            else { a.handle=i;a.drag="divider" }
+            return
+        }
+    }
+    let panes=a.order.clone()
+    for id in panes {
+        let b=a.panes[id].box
+        if !inside(b,x,y) { continue }
+        a.focus=id
+        if y<b.y+28 {
+            if right { overlay(mut a,"palette","") }
+            else { a.drag="path" }
+            return
+        }
+        let r=list_box(a.panes[id])
+        if !right && inside(thumb(a.panes[id],a.settings.row),x,y) {
+            a.drag="scroll"
+            a.origin_y=y-thumb(a.panes[id],a.settings.row).y
+            return
+        }
+        let i=if inside(r,x,y) { (y-r.y+a.panes[id].pos.offset)/a.settings.row } else { -1 }
+        let at=if i<Native.count(id) { i } else { -1 }
+        if !right || at<0 || !Native.picked(id,at) {
+            pick(mut a.panes[id],at,shift&&!right,(e.mods&2)!=0&&!right,0)
+        }
+        if right { overlay(mut a,"context","") }
+        else if e.clicks==2 && at>=0 { action(mut a,"open") }
+        return
+    }
+}
+
+// A thousand motion samples within one cell have the same visual result.
+// Identify only the visual region, keeping drags pixel-accurate.
+priv fn hover(a: App, e: Input) -> (i32,i32) {
+    if a.preview && (e.x-a.preview_box.x).abs()<=4 { return (-4,0) }
+    if a.preview && inside(a.preview_box,e.x,e.y) { return (-2,0) }
+    for i in 0..a.tiles.len() {
+        let t=a.tiles[i]
+        if t.axis>0 && inside(divider(t),e.x,e.y) { return (-3,i.to_i32()) }
+    }
+    for id in a.order {
+        let p=a.panes[id]
+        if !inside(p.box,e.x,e.y) { continue }
+        let r=list_box(p)
+        if inside(r,e.x,e.y) { return (id.to_i32(),(e.y-r.y+p.pos.offset)/a.settings.row) }
+        return (id.to_i32(),if e.y<p.box.y+28 { -2 } else { -1 })
+    }
+    (-1,0)
+}
+
+priv fn motion(mut a: App,e: Input) needs { Native } {
+    let x=e.x
+    let y=e.y
+    let id=a.focus
+    let b=a.panes[id].box
+    if a.drag=="" && a.mode=="" && hover(a,a.mouse)==hover(a,e) {
+        a.mouse=e
+        return
+    }
+    let was_dirty=a.dirty
+    a.mouse=e
+    a.dirty=true
+    if a.drag=="divider" {
+        let t=a.tiles[a.handle]
+        let delta=if t.axis==1 {x-t.box.x} else {y-t.box.y}
+        let span=if t.axis==1 {t.box.w} else {t.box.h}
+        let minimum=std.num.min(450,132000/std.num.max(1,span))
+        a.tiles[a.handle].ratio=std.num.clamp(delta*1000/std.num.max(1,span),minimum,1000-minimum)
+        layout(mut a)
+    } else if a.drag=="edit" {
+        edit_click(mut a.edit,path_box(b),x,true)
+    } else if a.drag=="scroll" {
+        let r=list_box(a.panes[id])
+        let h=std.num.max(1,r.h-thumb(a.panes[id],a.settings.row).h)
+        let max_y=limit(a.panes[id],a.settings.row)
+        let offset=(std.num.clamp(y-r.y-a.origin_y,0,h).to_i64()*max_y.to_i64()/h.to_i64()).to_i32()
+        a.panes[id].pos.offset=offset
+        a.panes[id].pos.target=offset
+    } else if a.drag=="preview-size" {
+        a.preview_width=std.num.max(1,Native.width()-x)
+        layout(mut a)
+    } else if a.drag=="pan" {
+        let _=Native.preview("pan",0.0,e.dx,e.dy)
+    } else if a.drag=="path" || a.drag=="dock" {
+        if (x-a.origin_x).abs()>5 || (y-a.origin_y).abs()>5 { a.drag="dock" }
+        a.drop=""
+        for to in a.order {
+            let r=a.panes[to].box
+            if to!=id && inside(r,x,y) {
+                a.to=to
+                a.drop=if x<r.x+r.w/4 { "left" } else if x>r.x+r.w*3/4 { "right" }
+                    else if y<r.y+r.h/4 { "top" } else if y>r.y+r.h*3/4 { "bottom" } else { "center" }
+            }
+        }
+    } else if a.mode!="" {
+        let previous=a.hot
+        for i in 0..a.choices.len() {
+            if inside(a.choices[i].box,x,y) { a.hot=i }
+        }
+        a.dirty=was_dirty || previous!=a.hot
+        Native.cursor(if a.mode=="path" {1} else {0})
+    } else {
+        let cursor:i32=0
+        for pane in a.order {
+            let r=a.panes[pane].box
+            if inside(r,x,y) && y<r.y+28 { cursor=1 }
+        }
+        for t in a.tiles {
+            if t.axis>0 && inside(divider(t),x,y) { cursor=t.axis+1 }
+        }
+        if a.preview && inside(a.preview_box,x,y) { cursor=if get("status")=="image" {5} else {4} }
+        if a.preview && (x-a.preview_box.x).abs()<=4 { cursor=2 }
+        Native.cursor(cursor)
+    }
+}
+
+priv fn wheel(mut a: App,e: Input) needs { Native } {
+    a.dirty=true
+    if e.wheel==0.0 { return }
+    if a.mode!="" {
+        if a.mode!="path" { step_choice(mut a,e.wheel>0.0) }
+        return
+    }
+    if a.preview && inside(a.preview_box,e.x,e.y) {
+        a.preview_focus=true
+        let _=Native.preview("wheel",e.wheel,e.x,e.y)
+        return
+    }
+    for id in a.order {
+        if inside(a.panes[id].box,e.x,e.y) {
+            let pixels=(std.num.clamp(e.wheel,-100.0,100.0)*a.settings.row.to_f64()*3.0).round().to_i32()
+            let offset=std.num.clamp(a.panes[id].pos.target-pixels,0,limit(a.panes[id],a.settings.row))
+            a.panes[id].pos.target=offset
+            if !a.settings.smooth { a.panes[id].pos.offset=offset }
+        }
+    }
+}
+
+priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
+    if kind==1 { layout(mut a);a.dirty=true }
+    else if kind==2 { a.running=false }
+    else if kind==3 { key_down(mut a,get("event")) }
+    else if kind==4 { type_in(mut a,get("event")) }
+    else if kind==5 { a.composition=get("event");a.dirty=true }
+    else if kind==6 { motion(mut a,e) }
+    else if kind==7 || kind==9 { mouse_down(mut a,e,kind==9) }
+    else if kind==8 {
+        let edge=a.drop.clone()
+        let to=a.to
+        if a.drag=="path" { action(mut a,"path") }
+        if a.drag=="dock" && edge!="" { arrange(mut a,to,edge) }
+        a.drag=""
+        a.drop=""
+        a.dirty=true
+    } else if kind==10 { wheel(mut a,e) }
+    else if kind==11 {
+        let parsed=try parse_settings(get("settings"))
+        if parsed is .Ok(config) {
+            let change=config.hidden!=a.settings.hidden
+            if a.mode is "context" | "palette" | "delete" | "rename" { dismiss(mut a) }
+            a.settings=config.clone()
+            register(mut a)
+            if change { refresh_all(mut a,true) }
+            if a.was_loaded { notify(mut a,"Settings reloaded") }
+            a.was_loaded=true
+        } else { notify(mut a,"Invalid configuration · keeping previous settings") }
+        a.dirty=true
+    } else if kind==12 {
+        a.device_busy=false
+        if a.mode=="devices" || a.mode=="palette" { choices(mut a);a.dirty=true }
+    } else if kind==13 { a.drag="";a.drop="";a.composition="";a.dirty=true }
+    else if kind==14 { dismiss(mut a);browse_to(mut a,get("event")) }
+    else if kind==15 { notify(mut a,get("event")) }
+    else if kind==16 { reject(mut a,get("event")) }
+}

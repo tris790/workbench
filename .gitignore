@@ -1,0 +1,6 @@
+.blood/
+build/
+build-*/
+*.o
+*.exe
+.DS_Store

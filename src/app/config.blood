@@ -1,0 +1,56 @@
+namespace workbench
+
+priv struct Shortcut {
+    name: str
+    icon: str
+    exe: str
+    args: Vec<str>
+    targets: Vec<str>
+}
+
+priv struct Settings {
+    row: i32 = 22
+    size: bool = true
+    date: bool = true
+    kind: bool = false
+    hidden: bool = false
+    thumbs: bool = true
+    smooth: bool = true
+    shortcuts: Vec<Shortcut> = []
+    bindings: Map<str,str> = []
+}
+
+priv fn parse_settings(source: str) -> Settings fails { std.json.Bad } {
+    let parser = std.json.Cursor.new(source)
+    let .Some(doc) = parser.next_doc()? else { fail std.json.Bad {at:0,expected:"settings object",found:.End} }
+    let height = doc.i64_or("rowHeight",22)?
+    if height < 18 || height > 48 { fail std.json.Bad { at: 0, expected: "valid setting", found: .Other } }
+    let settings = Settings {
+        row: height.to_i32(),
+        size: doc.bool_or("size",true)?,
+        date: doc.bool_or("date",true)?,
+        kind: doc.bool_or("kind",false)?,
+        hidden: doc.bool_or("showHidden",false)?,
+        thumbs: doc.bool_or("thumbnails",true)?,
+        smooth: doc.bool_or("smoothScroll",true)?,
+    }
+    if doc.get_field("actions")? is .Some(list) {
+        let rows = list
+        while rows.next_elem()? is .Some(obj) {
+            let exe = obj.field("executable")?.as_str()?
+            let name = obj.field("name")?.as_str()?
+            if exe == "" || name == "" || exe.contains("\0") { fail std.json.Bad { at: 0, expected: "valid setting", found: .Other } }
+            let targets: Vec<str> = if obj.get_field("targets")? is .Some(t) { t.decode()? } else { ["file","folder","current"] }
+            let args: Vec<str> = if obj.get_field("arguments")? is .Some(a) { a.decode()? } else { ["{path}"] }
+            for arg in args {
+                if arg.contains("\0") { fail std.json.Bad {at:0,expected:"argument without NUL",found:.Other} }
+            }
+            settings.shortcuts.push(Shortcut { name, exe, icon: obj.str_or("icon","")?, args, targets })
+        }
+    }
+    if doc.get_field("keys")? is .Some(keys) {
+        settings.bindings = keys.decode()?
+    }
+    if !parser.at_end() { fail std.json.Bad {at:parser.offset(),expected:"end of settings",found:.Other} }
+    settings
+}

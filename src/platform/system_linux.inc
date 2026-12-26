@@ -1,0 +1,275 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <gio/gio.h>
+#include <gio/gunixmounts.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+bool open_default(const char *path, char *error, int capacity) {
+    g_autoptr(GFile) file = g_file_new_for_path(path);
+    g_autofree char *uri = g_file_get_uri(file);
+    g_autoptr(GError) err = NULL;
+    bool ok = g_app_info_launch_default_for_uri(uri, NULL, &err);
+    if (!ok) SDL_SetError("%s", err->message);
+    return result(ok, error, capacity);
+}
+
+bool native_trash(const char *path) {
+    g_autoptr(GFile) file = g_file_new_for_path(path);
+    g_autoptr(GError) err = NULL;
+    return g_file_trash(file, NULL, &err) || SDL_SetError("%s", err->message);
+}
+
+static void mounted(Devices *dev) {
+    add_device(dev, "System", "/", "/", access("/", W_OK) != 0);
+#if GLIB_CHECK_VERSION(2, 84, 0)
+    GList *mounts = g_unix_mount_entries_get(NULL);
+    for (GList *it = mounts; it; it = it->next) {
+        GUnixMountEntry *mount = it->data;
+        const char *path = g_unix_mount_entry_get_mount_path(mount);
+        bool skip = g_unix_mount_entry_is_system_internal(mount);
+        bool ro = g_unix_mount_entry_is_readonly(mount);
+#else
+    GList *mounts = g_unix_mounts_get(NULL);
+    for (GList *it = mounts; it; it = it->next) {
+        GUnixMountEntry *mount = it->data;
+        const char *path = g_unix_mount_get_mount_path(mount);
+        bool skip = g_unix_mount_is_system_internal(mount);
+        bool ro = g_unix_mount_is_readonly(mount);
+#endif
+        if (skip || g_str_has_prefix(path, "/run/user/")) continue;
+        g_autofree char *label = g_path_get_basename(path);
+        add_device(dev, label, path, path, ro);
+    }
+#if GLIB_CHECK_VERSION(2, 84, 0)
+    g_list_free_full(mounts, (GDestroyNotify)g_unix_mount_entry_free);
+#else
+    g_list_free_full(mounts, (GDestroyNotify)g_unix_mount_free);
+#endif
+    g_autofree char *fuse = g_build_filename(g_get_user_runtime_dir(), "gvfs", NULL);
+    g_autoptr(GDir) dir = g_dir_open(fuse, 0, NULL);
+    if (!dir) return;
+    const char *name;
+    while ((name = g_dir_read_name(dir))) {
+        g_autofree char *path = g_build_filename(fuse, name, NULL);
+        bool phone = g_str_has_prefix(name, "mtp:") || g_str_has_prefix(name, "gphoto2:");
+        add_device(dev, name, phone ? "Phone · GVfs" : "GVfs", path, access(path, W_OK) != 0);
+    }
+}
+
+// KDE exposes phones as D-Bus objects, not POSIX mounts. Keep object handles
+// within a request so a disconnect can never leave an open device in the UI.
+#define SERVICE "org.kde.kmtpd5"
+#define DEV "org.kde.kmtp.Device"
+#define STORE "org.kde.kmtp.Storage"
+static GVariant *call(GDBusConnection *bus, const char *path, const char *iface, const char *method,
+                      GVariant *params, const char *reply) {
+    g_autoptr(GError) err = NULL;
+    GVariant *v = g_dbus_connection_call_sync(bus, SERVICE, path, iface, method, params,
+                                              G_VARIANT_TYPE(reply), G_DBUS_CALL_FLAGS_NONE,
+                                              !strcmp(method, "listDevices") ? 2000 : 15000, NULL, &err);
+    if (!v) SDL_SetError("%s", err->message);
+    return v;
+}
+
+static char *property(GDBusConnection *bus, const char *path, const char *iface, const char *key) {
+    g_autoptr(GVariant) reply =
+        call(bus, path, "org.freedesktop.DBus.Properties", "Get", g_variant_new("(ss)", iface, key), "(v)");
+    if (!reply) return NULL;
+    g_autoptr(GVariant) val = NULL;
+    g_variant_get(reply, "(v)", &val);
+    if (!g_variant_is_of_type(val, G_VARIANT_TYPE_STRING)) return NULL;
+    return g_variant_dup_string(val, NULL);
+}
+
+static char *component(GDBusConnection *bus, const char *obj, bool phone) {
+    g_autofree char *label = property(bus, obj, phone ? DEV : STORE, phone ? "friendlyName" : "description");
+    if (label) g_strdelimit(label, "/\\", '_');
+    if (!phone) return g_strdup(safe_name(label) ? label : strrchr(obj, '/') + 1);
+    g_autofree char *udi = property(bus, obj, DEV, "udi");
+    return g_strdup_printf("%s [%08x]", safe_name(label) ? label : "Phone",
+                           g_str_hash(udi && *udi ? udi : obj));
+}
+
+static bool list_files(GDBusConnection *bus, const char *obj, const char *path, MtpEmit emit, void *ctx) {
+    g_autoptr(GVariant) reply =
+        call(bus, obj, STORE, "getFilesAndFolders", g_variant_new("(s)", path), "(a(uuustxs)i)");
+    if (!reply) return false;
+    gint status;
+    g_variant_get_child(reply, 1, "i", &status);
+    if (status) return SDL_SetError("Phone folder unavailable");
+    g_autoptr(GVariant) files = g_variant_get_child_value(reply, 0);
+    GVariantIter it;
+    g_variant_iter_init(&it, files);
+    const char *name, *mime;
+    guint64 size;
+    gint64 modified;
+    while (g_variant_iter_next(&it, "(uuu&stx&s)", NULL, NULL, NULL, &name, &size, &modified, &mime)) {
+        if (safe_name(name) && !emit(ctx, name, !strcmp(mime, "inode/directory"), size, modified)) break;
+    }
+    return true;
+}
+
+// Resolve each component against the service instead of turning untrusted
+// path text into D-Bus object names or arbitrary GIO URIs.
+static bool resolve(GDBusConnection *bus, const char *path, MtpEmit emit, void *ctx, char **storage,
+                    const char **relative) {
+    if (!g_str_has_prefix(path, "mtp:/") || !g_utf8_validate(path, -1, NULL))
+        return SDL_SetError("Invalid MTP path");
+    const char *part = path + 5;
+    g_autofree char *obj = g_strdup("/modules/kmtpd");
+    for (int level = 0; level < 2; level++) {
+        g_autoptr(GVariant) reply = call(bus, obj, level ? DEV : "org.kde.kmtp.Daemon",
+                                         level ? "listStorages" : "listDevices", NULL, "(ao)");
+        if (!reply) return false;
+        g_autoptr(GVariant) children = g_variant_get_child_value(reply, 0);
+        const char *slash = strchr(part, '/');
+        g_autofree char *wanted = g_strndup(part, slash ? (size_t)(slash - part) : strlen(part));
+        GVariantIter iter;
+        g_variant_iter_init(&iter, children);
+        const char *child, *match = NULL;
+        if (level && !g_variant_n_children(children))
+            return SDL_SetError("Unlock the phone and enable file transfer");
+        while (g_variant_iter_next(&iter, "&o", &child)) {
+            g_autofree char *name = component(bus, child, !level);
+            if (!*part && emit) {
+                if (!emit(ctx, name, true, 0, 0)) break;
+            } else if (!strcmp(name, wanted)) {
+                if (match) return SDL_SetError("Ambiguous device or storage");
+                match = child;
+            }
+        }
+        if (!*part && emit) return true;
+        if (!match) return SDL_SetError("Device unavailable or locked");
+        g_free(obj);
+        obj = g_strdup(match);
+        if (level) {
+            if (emit) return list_files(bus, obj, slash ? slash : "/", emit, ctx);
+            *storage = g_steal_pointer(&obj);
+            *relative = slash ? slash : "/";
+            return true;
+        }
+        part = slash ? slash + 1 : "";
+    }
+    return false;
+}
+
+bool mtp_list(const char *path, MtpEmit emit, void *ctx, char *error, int capacity) {
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (!bus) return result(SDL_SetError("No desktop session"), error, capacity);
+    return result(resolve(bus, path, emit, ctx, NULL, NULL), error, capacity);
+}
+
+typedef struct {
+    bool done, success;
+    guint64 received;
+    gint64 activity;
+    bool (*progress)(uint64_t);
+} Transfer;
+
+static void copy_signal(GDBusConnection *bus, const char *sender, const char *obj, const char *iface,
+                        const char *signal, GVariant *params, gpointer ptr) {
+    (void)bus;
+    (void)sender;
+    (void)obj;
+    (void)iface;
+    Transfer *t = ptr;
+    if (!strcmp(signal, "copyFinished")) {
+        gint code;
+        g_variant_get(params, "(i)", &code);
+        t->success = code == 0;
+        t->done = true;
+    } else if (!strcmp(signal, "copyProgress")) {
+        guint64 now;
+        g_variant_get(params, "(tt)", &now, NULL);
+        if (now > t->received) {
+            t->progress(now - t->received);
+            t->received = now;
+            t->activity = g_get_monotonic_time();
+        }
+    }
+}
+
+// The service owns the descriptor until copyFinished. Its API only supports
+// cancellation between files, never delete a phone object to fake a rollback.
+static bool send_fd(GDBusConnection *bus, const char *storage, bool upload, int fd, const char *path,
+                    bool (*progress)(uint64_t)) {
+    g_autoptr(GUnixFDList) list = g_unix_fd_list_new();
+    g_autoptr(GError) error = NULL;
+    if (g_unix_fd_list_append(list, fd, &error) < 0) return SDL_SetError("%s", error->message);
+    g_autoptr(GMainContext) loop = g_main_context_new();
+    g_main_context_push_thread_default(loop);
+    Transfer status = {.progress = progress, .activity = g_get_monotonic_time()};
+    guint id = g_dbus_connection_signal_subscribe(bus, SERVICE, STORE, NULL, storage, NULL,
+                                                  G_DBUS_SIGNAL_FLAGS_NONE, copy_signal, &status, NULL);
+    g_autoptr(GVariant) reply = g_dbus_connection_call_with_unix_fd_list_sync(
+        bus, SERVICE, storage, STORE, upload ? "sendFileFromFileDescriptor" : "getFileToFileDescriptor",
+        g_variant_new("(hs)", 0, path), G_VARIANT_TYPE("(i)"), G_DBUS_CALL_FLAGS_NONE, 15000, list, NULL,
+        NULL, &error);
+    gint code = -1;
+    if (reply) g_variant_get(reply, "(i)", &code);
+    while (code == 0 && !status.done && g_get_monotonic_time() - status.activity < 30 * G_USEC_PER_SEC) {
+        if (!g_main_context_iteration(loop, FALSE)) g_usleep(10000);
+    }
+    g_dbus_connection_signal_unsubscribe(bus, id);
+    g_main_context_pop_thread_default(loop);
+    return status.success ||
+           SDL_SetError("%s", error ? error->message : "Phone transfer failed or timed out");
+}
+
+typedef struct {
+    char *needle;
+    int matches;
+    uint64_t size;
+    bool directory;
+} Search;
+
+static bool find_name(void *ctx, const char *name, bool dir, uint64_t size, int64_t modified) {
+    (void)modified;
+    Search *s = ctx;
+    g_autofree char *folded = g_utf8_casefold(name, -1);
+    if (!strcmp(s->needle, folded)) {
+        ++s->matches;
+        s->size = size;
+        s->directory = dir;
+    }
+    return true;
+}
+
+bool native_mtp_copy(const char *source, const char *folder, bool (*progress)(uint64_t)) {
+    bool upload = g_str_has_prefix(folder, "mtp:/");
+    g_autofree char *leaf = g_path_get_basename(source);
+    if (!safe_name(leaf) || !g_utf8_validate(leaf, -1, NULL)) return SDL_SetError("Invalid filename");
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (!bus) return SDL_SetError("No desktop session");
+    g_autofree char *parent = g_path_get_dirname(source);
+    g_autofree char *storage = NULL;
+    const char *relative;
+    if (!resolve(bus, upload ? folder : parent, NULL, NULL, &storage, &relative)) return false;
+    g_autofree char *folded = g_utf8_casefold(leaf, -1);
+    Search found = {.needle = folded};
+    if (!list_files(bus, storage, relative, find_name, &found)) return false;
+    if (upload && found.matches) return SDL_SetError("Phone destination already exists");
+    if (!upload && (found.matches != 1 || found.directory))
+        return SDL_SetError("Select a single unambiguous file on the phone");
+    g_autofree char *remote = g_build_filename(relative, leaf, NULL);
+    g_autofree char *temporary = g_build_filename(folder, ".workbench2-XXXXXX", NULL);
+    g_autofree char *target = g_build_filename(folder, leaf, NULL);
+    int fd = upload ? open(source, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+                    : g_mkstemp_full(temporary, O_RDWR | O_CLOEXEC, 0600);
+    if (fd < 0) return SDL_SetError("%s", strerror(errno));
+    struct stat st;
+    bool ok = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) || SDL_SetError("Only regular files supported");
+    if (ok) ok = progress(0) && send_fd(bus, storage, upload, fd, remote, progress);
+    if (ok && !upload) {
+        if (fstat(fd, &st) || (uint64_t)st.st_size != found.size || fsync(fd))
+            ok = SDL_SetError("Incomplete phone download");
+        else if (!progress(0))
+            ok = false;
+        else if (renameat2(AT_FDCWD, temporary, AT_FDCWD, target, RENAME_NOREPLACE))
+            ok = SDL_SetError("%s", strerror(errno));
+    }
+    close(fd);
+    if (!ok && !upload) unlink(temporary);
+    return ok;
+}

@@ -1,0 +1,87 @@
+namespace workbench
+
+priv fn sync_preview(mut a: App) needs { Native } {
+    let p=a.panes[a.focus]
+    let path=if a.preview && p.pos.name!="" && !p.path.starts_with("mtp:/") { current(p) } else { "" }
+    if path!=a.showing {
+        let _=Native.send("preview",path)
+        a.showing=move path
+        a.dirty=true
+    }
+}
+
+priv fn update(mut a: App, now:u64) -> bool needs { Native } {
+    let pending=false
+    for id in a.order {
+        if update_pane(mut a.panes[id],a.settings.row) { a.dirty=true }
+        if Native.busy(id) || a.panes[id].pos.target!=a.panes[id].pos.offset { pending=true }
+    }
+    let focused=a.focus
+    if a.panes[focused].enter_pending && !a.panes[focused].pending {
+        a.panes[focused].enter_pending=false
+        let following=std.mem.replace(mut a.panes[focused].following,"")
+        if a.mode=="" {
+            action(mut a,"open")
+            if following!="" { type_in(mut a,following) }
+        }
+    }
+    if now>=a.next_job {
+        let state=Native.task()
+        a.next_job=now+if state==1 { 45 } else { 160 }
+        a.working=state==1
+        if state==1 { a.dirty=true }
+        if state==2 || state<0 {
+            if state<0 { reject(mut a,get("progress")) }
+            else {
+                notify(mut a,get("progress"))
+                if a.job_name!="" && a.panes[a.job_pane].path==a.job_path {
+                    a.panes[a.job_pane].desired=a.job_name.clone()
+                }
+            }
+            a.job_name=""
+            refresh_all(mut a,false)
+        }
+    }
+    if a.mode=="devices" && now>=a.next_devices { device_scan(mut a) }
+    if a.notice!="" && now>=a.expiry { a.notice="";a.dirty=true }
+    if a.dirty { sync_preview(mut a) }
+    pending || a.working || Native.preview("busy",0.0,0,0)>0.0 || get("status")=="playing"
+}
+
+@export("wb_main")
+pub fn run() -> i32 needs { Native } {
+    let windows=get("windows")=="yes"
+    let home=resolve("/",normalize(get("home"),windows),"/",false)
+    let cwd=resolve(home,normalize(get("cwd"),windows),home,false)
+    let start=resolve(cwd,normalize(get("start"),windows),home,false)
+    let a=App { home,windows }
+    register(mut a)
+    let _=add_pane(mut a,start)
+    let _=add_pane(mut a,a.home.clone())
+    if !Native.graphics() { return 1 }
+    preset(mut a,2)
+    let delay:i32=0
+    while a.running {
+        let e=Input {}
+        let kind=Native.poll(mut e,delay)
+        if kind!=0 { dispatch(mut a,kind,e) }
+        let now=Native.now()
+        let busy=update(mut a,now)
+        if a.dirty { paint(mut a) }
+        if a.waiting {
+            if idle(a) { a.waiting=false }
+            else if now>=a.deadline { a.waiting=false;reject(mut a,"Wait timed out") }
+        }
+        let script=if !a.waiting && now>=a.wait_until { get("script") } else { "" }
+        if script!="" {
+            automate(mut a,script)
+            sync_preview(mut a)
+            if a.dirty { paint(mut a) }
+            let _=Native.send("ack","")
+            delay=0
+        } else {
+            delay=if busy || a.waiting || a.wait_until>now { 5 } else { 34 }
+        }
+    }
+    if a.last_failure=="" || get("scripting")=="" { 0 } else { 1 }
+}

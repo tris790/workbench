@@ -1,0 +1,39 @@
+namespace search_bench
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let names: Vec<str> = Vec.with_capacity(100000)
+    for i in 0..100000 {
+        let s = match i % 5 {
+            0 => "DSC_$i.JPG",
+            1 => "2026-12-12_studio_$i.mov",
+            2 => "wallpaper-$i.png",
+            3 => "Report_Q4_$i.pdf",
+            _ => "résumé-$i.md",
+        }
+        names.push(move s)
+    }
+    let m = fuzzy.Matcher.new(.Smart)
+    let queries: Vec<str> = ["p", "wp", "wlp", "jpg", "ré", "st12", "zzzz"]
+    for q in queries {
+        let times: Vec<u64> = []
+        let count: u64 = 0
+        for i in 0..22 {
+            let start = std.perf.now_ns()
+            let matches = m.rank_lines(q, names.view_of(), 50, .Fuzzy)
+            count = matches.len()
+            let end = std.perf.now_ns()
+            if i > 0 { times.push((end - start) / 1000) }
+        }
+        times.sort()
+        std.sys.Stdio.write_out("$q $count median ${times[10]} us p95 ${times[19]} us\n")?
+    }
+}
+
+test "rank only the supplied names and respect the screen limit" {
+    let names: Vec<str> = ["Afterglow.png", "Textures.zip", "Twilight.jpg"]
+    let m = fuzzy.Matcher.new(.Smart)
+    let result = m.rank_lines("tg", names.view_of(), 1, .Fuzzy)
+    assert result.len() == 1
+    assert result[0].index != 1
+    assert m.rank_lines("zzzz", names.view_of(), 50, .Fuzzy).is_empty()
+}

@@ -1,0 +1,240 @@
+namespace workbench
+
+priv struct Position {
+    name: str = ""
+    index: i32 = -1
+    anchor: i32 = -1
+    offset: i32 = 0
+    target: i32 = 0
+}
+
+priv struct Pane {
+    id: u64
+    cwd: str
+    path: str
+    query: Edit = Edit {}
+    term: str = ""
+    back: Vec<str> = []
+    forward: Vec<str> = []
+    sort: i32 = 0
+    desc: bool = false
+    pos: Position = Position {}
+    saved: Position = Position {}
+    box: Rect = Rect {}
+    pending: bool = true
+    desired: str = ""
+    auto_pick: bool = true
+    boundary: bool = false
+    enter_pending: bool = false
+    following: str = ""
+}
+
+priv struct Choice {
+    label: str
+    hint: str = ""
+    cmd: str
+    icon: str = ""
+    tool: str = ""
+    box: Rect = Rect {}
+}
+
+priv struct App {
+    home: str
+    windows: bool
+    settings: Settings = Settings {}
+    panes: Vec<Pane> = []
+    focus: u64 = 0
+    order: Vec<u64> = []
+    tiles: Vec<Tile> = []
+    root: u64 = 0
+    preview: bool = false
+    preview_focus: bool = false
+    preview_box: Rect = Rect {}
+    preview_width: i32 = 0
+    showing: str = ""
+    mode: str = ""
+    edit: Edit = Edit {}
+    composition: str = ""
+    choices: Vec<Choice> = []
+    hot: u64 = 0
+    top: u64 = 0
+    popup: Rect = Rect {}
+    origin_x: i32 = 0
+    origin_y: i32 = 0
+    mouse: Input = Input {}
+    drag: str = ""
+    handle: u64 = 0
+    drop: str = ""
+    to: u64 = 0
+    notice: str = ""
+    expiry: u64 = 0
+    dirty: bool = true
+    running: bool = true
+    wait_until: u64 = 0
+    deadline: u64 = 0
+    job_name: str = ""
+    job_path: str = ""
+    job_pane: u64 = 0
+    dialog_name: str = ""
+    dialog_count: i32 = 0
+    commands: Vec<Choice> = []
+    keys: Map<str,str> = []
+    working: bool = false
+    next_job: u64 = 0
+    next_devices: u64 = 0
+    waiting: bool = false
+    was_loaded: bool = false
+    device_busy: bool = false
+    last_failure: str = ""
+}
+
+priv fn list_box(p: Pane) -> Rect {
+    let extra: i32 = if p.query.text == "" { 0 } else { 25 }
+    rect(p.box.x+25, p.box.y+53, p.box.w-50, p.box.h-78-extra)
+}
+
+priv fn notify(mut a: App, text: str) needs { Native } {
+    a.notice = text.clone()
+    a.expiry = Native.now() + 3200
+    a.dirty = true
+}
+
+priv fn current(p: Pane) -> str {
+    if p.pos.name == "" { return p.path.clone() }
+    join(p.path, p.pos.name)
+}
+
+priv fn request(mut p: Pane, hidden: bool, refresh: bool) needs { Native } {
+    Native.request(p.id, p.path, p.term, p.sort, p.desc, hidden, refresh)
+    p.pending = true
+}
+
+priv fn navigate(mut p: Pane, path: str, record: bool, hidden: bool) needs { Native } {
+    if record && p.cwd != path {
+        if p.back.len() >= 256 { let _ = p.back.remove(0) ?? "" }
+        p.back.push(p.cwd.clone())
+        p.forward.clear()
+    }
+    p.desired = if parent(p.cwd) == path { leaf(p.cwd) } else { "" }
+    p.enter_pending = false
+    p.following = ""
+    p.auto_pick = true
+    p.boundary = false
+    p.cwd = path.clone()
+    p.path = path.clone()
+    p.term = ""
+    p.query = Edit {}
+    p.pos = Position {}
+    Native.selection(p.id, 5, 0, 0)
+    request(mut p,hidden,false)
+}
+
+priv fn filter(mut p: Pane, edit: Edit, home: str, hidden: bool) needs { Native } {
+    if edit.text == "" {
+        if p.query.text == "" { return }
+        p.pos = std.mem.replace(mut p.saved, Position {})
+        Native.selection(p.id,4,0,0)
+    } else {
+        if p.query.text == "" {
+            p.saved = std.mem.replace(mut p.pos, Position {})
+            Native.selection(p.id,3,0,0)
+        }
+        p.pos = Position {}
+        Native.selection(p.id,0,0,0)
+    }
+    // A previously traversed component is still a directory if a deletion
+    // leaves the caret just before its slash. Keep the edit buffer literal.
+    p.boundary = edit.text!="" && !edit.text.ends_with("/") && p.query.text.starts_with("${edit.text}/")
+    p.query = edit.clone()
+    let input = if p.boundary { "${edit.text}/" } else { edit.text.clone() }
+    let (path,term) = search_scope(p.cwd, input, home)
+    p.auto_pick = edit.text!="" || p.pos.name==""
+    p.enter_pending = false
+    p.following = ""
+    p.path = move path
+    p.term = move term
+    p.desired = ""
+    request(mut p,hidden,false)
+}
+
+priv fn limit(p: Pane, row: i32) -> i32 needs { Native } {
+    std.num.max(0, Native.count(p.id) * row - list_box(p).h)
+}
+
+priv fn reveal(mut p: Pane, row: i32) needs { Native } {
+    let y = p.pos.index * row
+    let h = std.num.max(row,list_box(p).h)
+    p.pos.target = std.num.clamp(p.pos.target, y+row-h, y)
+    p.pos.target = std.num.clamp(p.pos.target, 0, limit(p,row))
+    p.pos.offset = p.pos.target
+}
+
+priv fn pick(mut p: Pane, index: i32, extend: bool, toggle: bool, row: i32) needs { Native } {
+    p.desired = ""
+    p.auto_pick = false
+    p.enter_pending = false
+    p.following = ""
+    let count = Native.count(p.id)
+    if index < 0 || count == 0 {
+        p.pos.name = ""
+        p.pos.index = -1
+        p.pos.anchor = -1
+        Native.selection(p.id,0,0,0)
+        return
+    }
+    let i = std.num.min(index, count-1)
+    p.pos.index = i
+    p.pos.name = fetch("name",p.id,i)
+    if !extend || p.pos.anchor < 0 { p.pos.anchor = i }
+    Native.selection(p.id, if toggle { 2 } else { 1 }, p.pos.anchor, i)
+    if toggle && Native.picks(p.id)<=1 {
+        let at=Native.single(p.id)
+        p.pos.index=at
+        p.pos.anchor=at
+        p.pos.name=if at>=0 { fetch("name",p.id,at) } else { "" }
+    }
+    if row > 0 && p.pos.index>=0 { reveal(mut p,row) }
+}
+
+priv fn update_pane(mut p: Pane, row: i32) -> bool needs { Native } {
+    let changed = Native.update(p.id)
+    if changed || p.pending {
+        let ready = Native.done(p.id)
+        if p.desired != "" && ready {
+            let i = Native.index(p.id,p.desired)
+            if i >= 0 { pick(mut p,i,false,false,row) }
+            p.desired = ""
+        }
+        if p.auto_pick && p.desired=="" && Native.count(p.id)>0 && (p.pos.name=="" || changed) {
+            let queued=p.enter_pending
+            let tail=std.mem.replace(mut p.following,"")
+            pick(mut p,0,false,false,0)
+            p.enter_pending=queued
+            p.following=move tail
+            p.auto_pick=!ready
+        }
+        if p.pos.name != "" {
+            let i = Native.index(p.id,p.pos.name)
+            if i >= 0 {
+                if i != p.pos.index {
+                    p.pos.index = i
+                    p.pos.anchor = i
+                    if p.pending { reveal(mut p,row) }
+                }
+            } else if ready {
+                let i=std.num.min(p.pos.index,Native.count(p.id)-1)
+                pick(mut p,i,false,false,0)
+            }
+        }
+        if ready { p.pending = false }
+    }
+    if p.pending && (Native.count(p.id) == 0 || p.pos.target>limit(p,row)) { return changed }
+    let max_y = limit(p,row)
+    p.pos.target = std.num.clamp(p.pos.target,0,max_y)
+    let delta = p.pos.target - p.pos.offset
+    if delta != 0 {
+        p.pos.offset += if delta > -4 && delta < 4 { delta } else { delta * 2 / 5 }
+        return true
+    }
+    changed
+}
