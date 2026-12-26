@@ -13,7 +13,7 @@
   "thumbnails": true,
   "smoothScroll": true,
   "places": [
-    { "name": "Home" },
+    { "name": "Home", "path": "~" },
     { "name": "Downloads" },
     { "name": "Pictures" },
     { "name": "Documents" }
