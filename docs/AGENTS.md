@@ -16,6 +16,7 @@ The [architecture proposal](../design/architecture.md) covers implementation cho
 - Favor Blood. Use C for native code. No C++, CMake or Wine. Build with Make, Clang and Blood. Verify on KDE Wayland.
 - Use SDL3 and SDL3_ttf for rendering and input. Keep reusable core, application logic, platform adapters, browsing, preview and UI separate.
 - Keep tests focused. Support live config reload and one script flag for controlling the same actions used by the UI.
+- Install a complete per-user config on first launch in the XDG config folder on Linux or Roaming AppData on Windows. Preserve existing files. Open it from the command palette or Ctrl+, in a text editor regardless of the JSON association.
 
 ## Performance
 

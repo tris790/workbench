@@ -13,6 +13,7 @@ typedef struct {
 int devices(Device *out, int max_count);
 bool launch(const char *executable, const char **args, int count, char *error, int capacity);
 bool open_default(const char *path, char *error, int capacity);
+bool open_text_editor(const char *path, char *error, int capacity);
 
 typedef bool (*MtpEmit)(void *ctx, const char *name, bool directory, uint64_t size, int64_t modified);
 bool mtp_list(const char *path, MtpEmit emit, void *ctx, char *error, int capacity);

@@ -17,7 +17,7 @@ extern Listing listings[PANES];
 extern SDL_Window *window;
 extern SDL_Renderer *renderer;
 extern float scale;
-extern const char *config_path, *startup_dir;
+extern const char *startup_dir;
 extern char *event_text;
 extern bool scripting;
 #define SLICE(x) const uint8_t *x, size_t x##_len

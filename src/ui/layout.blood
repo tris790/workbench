@@ -55,7 +55,7 @@ priv fn slot(mut a: App, tile: Tile) -> u64 {
 
 priv fn add_pane(mut a: App, path: str) -> u64 needs { Native } {
     let id = a.panes.len()
-    let p = Pane { id, cwd: path.clone(), path: path.clone() }
+    let p = Pane { id, cwd: path.clone(), path: path.clone(), sort:a.settings.sort, desc:a.settings.descending }
     request(mut p,a.settings.hidden,false)
     a.panes.push(move p)
     id

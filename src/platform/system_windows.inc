@@ -49,6 +49,29 @@ static bool check_hr(HRESULT hr, const char *action) {
     return SUCCEEDED(hr) || SDL_SetError("%s (0x%08lx)", action, (unsigned long)hr);
 }
 
+bool open_text_editor(const char *path, char *error, int capacity) {
+    if (!path || !*path) return result(SDL_SetError("Missing file to edit"), error, capacity);
+    // Resolve the trusted system executable independently of PATH and file associations.
+    static const wchar_t suffix[] = L"\\notepad.exe";
+    wchar_t system[MAX_PATH + SDL_arraysize(suffix)];
+    UINT n = GetSystemDirectoryW(system, MAX_PATH);
+    if (!n || n >= MAX_PATH)
+        return result(SDL_SetError("Cannot locate the Windows system directory"), error, capacity);
+    memcpy(system + n, suffix, sizeof suffix);
+    char editor[4 * SDL_arraysize(system)];
+    if (!utf8(system, editor, sizeof editor))
+        return result(SDL_SetError("Invalid Notepad path"), error, capacity);
+
+    char *file = SDL_strdup(path);
+    if (!file) return result(SDL_OutOfMemory(), error, capacity);
+    for (char *p = file; *p; ++p)
+        if (*p == '/') *p = '\\';
+    const char *args[] = {file};
+    bool ok = launch(editor, args, 1, error, capacity);
+    SDL_free(file);
+    return ok;
+}
+
 bool open_default(const char *path, char *error, int capacity) {
     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     wchar_t *file = native_path(path);

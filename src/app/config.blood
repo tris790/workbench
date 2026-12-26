@@ -16,6 +16,12 @@ priv struct Place {
 }
 
 priv struct Settings {
+    editor: str = ""
+    layout: u64 = 2
+    preview: bool = false
+    preview_width: i32 = 0
+    sort: i32 = 0
+    descending: bool = false
     row: i32 = DEFAULT_ROW
     size: bool = true
     date: bool = true
@@ -32,8 +38,18 @@ priv fn parse_settings(source: str) -> Settings fails { std.json.Bad } {
     let parser = std.json.Cursor.new(source)
     let .Some(doc) = parser.next_doc()? else { fail std.json.Bad {at:0,expected:"settings object",found:.End} }
     let height = doc.i64_or("rowHeight",DEFAULT_ROW.to_i64())?
-    if height < 18 || height > 48 { fail std.json.Bad { at: 0, expected: "valid setting", found: .Other } }
+    let editor = doc.str_or("editor","")?
+    let layout = doc.i64_or("layout",2)?
+    let width = doc.i64_or("previewWidth",0)?
+    let sort = doc.str_or("sortBy","name")?
+    if height < 18 || height > 48 || layout < 1 || layout > 4 || width < 0 || width > 10000 ||
+        editor.contains("\0") || !(sort is "name" | "size" | "date" | "kind") {
+        fail std.json.Bad { at: 0, expected: "valid setting", found: .Other }
+    }
     let settings = Settings {
+        editor, layout: layout.to_u64(), preview_width: width.to_i32(),
+        preview: doc.bool_or("preview",false)?,
+        sort: sort_mode(sort), descending: doc.bool_or("sortDescending",false)?,
         row: height.to_i32(),
         size: doc.bool_or("size",true)?,
         date: doc.bool_or("date",true)?,
@@ -74,4 +90,33 @@ priv fn parse_settings(source: str) -> Settings fails { std.json.Bad } {
     }
     if !parser.at_end() { fail std.json.Bad {at:parser.offset(),expected:"end of settings",found:.Other} }
     settings
+}
+
+priv fn apply_settings(mut a: App, config: Settings) needs { Native } {
+    let visibility = config.hidden!=a.settings.hidden
+    let order = config.sort!=a.settings.sort || config.descending!=a.settings.descending
+    let panes = config.layout!=a.settings.layout
+    let preview = config.preview!=a.settings.preview
+    let width = config.preview_width!=a.settings.preview_width
+    if a.mode is "context" | "palette" | "delete" | "rename" { dismiss(mut a) }
+    if preview {
+        a.preview=config.preview
+        a.preview_focus=false
+    }
+    if width { a.preview_width=config.preview_width }
+    if order {
+        for p in mut a.panes {
+            p.sort=config.sort
+            p.desc=config.descending
+            if !visibility { request(mut p,config.hidden,false) }
+        }
+    }
+    a.settings=config.clone()
+    register(mut a)
+    if visibility { refresh_all(mut a,true) }
+    if panes { preset(mut a,config.layout) }
+    else if preview || width { layout(mut a) }
+    if a.mode=="places" { refresh_choices(mut a) }
+    if a.was_loaded { notify(mut a,"Settings reloaded") }
+    a.was_loaded=true
 }

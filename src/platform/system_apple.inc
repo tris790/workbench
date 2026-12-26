@@ -15,6 +15,22 @@ bool open_default(const char *path, char *error, int capacity) {
     return result(status == noErr || SDL_SetError("Cannot open file (%d)", (int)status), error, capacity);
 }
 
+bool open_text_editor(const char *path, char *error, int capacity) {
+    CFURLRef file = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, strlen(path), false);
+    CFArrayRef apps = LSCopyApplicationURLsForBundleIdentifier(CFSTR("com.apple.TextEdit"), NULL);
+    CFArrayRef files = file ? CFArrayCreate(NULL, (const void **)&file, 1, &kCFTypeArrayCallBacks) : NULL;
+    OSStatus status = paramErr;
+    if (files && apps && CFArrayGetCount(apps)) {
+        LSLaunchURLSpec spec = {.appURL = CFArrayGetValueAtIndex(apps, 0), .itemURLs = files,
+                                .launchFlags = kLSLaunchDefaults};
+        status = LSOpenFromURLSpec(&spec, NULL);
+    }
+    if (files) CFRelease(files);
+    if (apps) CFRelease(apps);
+    if (file) CFRelease(file);
+    return result(status == noErr || SDL_SetError("Cannot open TextEdit (%d)", (int)status), error, capacity);
+}
+
 static bool removable(const char *path) {
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path,
                                                            (CFIndex)strlen(path), true);

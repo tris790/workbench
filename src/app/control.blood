@@ -126,7 +126,7 @@ priv fn automate(mut a: App, line: str) needs { Native } {
 }
 
 priv fn idle(a: App) -> bool needs { Native } {
-    if a.working || a.device_busy || Native.preview("busy",0.0,0,0)>0.0 { return false }
+    if a.working || a.device_busy || get("opening-editor")!="" || Native.preview("busy",0.0,0,0)>0.0 { return false }
     for id in a.order {
         if Native.busy(id) || a.panes[id].pending || a.panes[id].pos.offset!=a.panes[id].pos.target { return false }
     }

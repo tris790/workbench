@@ -391,16 +391,8 @@ priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
     } else if kind==10 { wheel(mut a,e) }
     else if kind==11 {
         let parsed=try parse_settings(get("settings"))
-        if parsed is .Ok(config) {
-            let change=config.hidden!=a.settings.hidden
-            if a.mode is "context" | "palette" | "delete" | "rename" { dismiss(mut a) }
-            a.settings=config.clone()
-            register(mut a)
-            if a.mode=="places" { refresh_choices(mut a) }
-            if change { refresh_all(mut a,true) }
-            if a.was_loaded { notify(mut a,"Settings reloaded") }
-            a.was_loaded=true
-        } else { notify(mut a,"Invalid configuration · keeping previous settings") }
+        if parsed is .Ok(config) { apply_settings(mut a,config) }
+        else { notify(mut a,"Invalid configuration · keeping previous settings") }
         a.dirty=true
     } else if kind==12 {
         a.device_busy=false

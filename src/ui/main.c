@@ -10,7 +10,7 @@
 SDL_Window *window;
 SDL_Renderer *renderer;
 float scale = 1;
-const char *config_path, *startup_dir;
+const char *startup_dir;
 char *event_text;
 bool scripting;
 static SDL_Cursor *cursors[6];

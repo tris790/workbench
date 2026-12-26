@@ -4,10 +4,14 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 // Background workers only publish immutable results. SDL events wake an idle
 // window. Script commands use a one-slot mailbox with backpressure on stdin.
-enum { CONFIG, DEVICES, COMMAND, NOTICE, FAILURE };
+enum { CONFIG, DEVICES, COMMAND, NOTICE, FAILURE, EDITOR_STARTED };
 // Only the main thread touches SDL rendering. The script worker consumes
 // these replies after ack, before posting the next command.
 static char *reply, *capture, *queued;
@@ -23,13 +27,19 @@ void capture_frame(void) {
     }
 }
 
-static bool write_new(const char *path, const void *data, size_t size) {
+static bool write_new(const char *path, const void *data, size_t size, bool private_file) {
 #ifdef _WIN32
+    (void)private_file;
     wchar_t *wide = (wchar_t *)SDL_iconv_string("WCHAR_T", "UTF-8", path, strlen(path) + 1);
     FILE *file = wide ? _wfopen(wide, L"wbx") : NULL;
     SDL_free(wide);
 #else
-    FILE *file = fopen(path, "wbx");
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, private_file ? 0600 : 0666);
+    if (fd < 0)
+        return false;
+    FILE *file = fdopen(fd, "wb");
+    if (!file)
+        close(fd);
 #endif
     if (!file)
         return false;
@@ -39,8 +49,8 @@ static bool write_new(const char *path, const void *data, size_t size) {
 static Uint32 message;
 static SDL_AtomicInt closing;
 static SDL_Semaphore *ack;
-static char *settings, *config, *line, *home, *cwd, *clipboard;
-static bool config_ready;
+static char *settings, *config_path, *line, *home, *cwd, *clipboard;
+static bool config_ready, opening_editor;
 static const char *downloads, *pictures, *documents;
 typedef struct {
     Device entries[128];
@@ -55,8 +65,62 @@ static void publish(int code, void *data) {
     if (SDL_GetAtomicInt(&closing) || !SDL_PushEvent(&e))
         SDL_free(data);
 }
+
+static char *settings_path(void) {
+    const char *override = SDL_getenv("WORKBENCH_CONFIG");
+    if (override && *override) {
+#ifdef _WIN32
+        if (override[0] == '\\' || override[1] == ':')
+            return SDL_strdup(override);
+#endif
+        return override[0] == '/' ? SDL_strdup(override) : joined(cwd, override);
+    }
+#ifdef _WIN32
+    const char *base = SDL_getenv("APPDATA");
+    char *root = base && *base ? SDL_strdup(base) : joined(home, "AppData/Roaming");
+#elif defined(__APPLE__)
+    char *root = joined(home, "Library/Application Support");
+#else
+    const char *base = SDL_getenv("XDG_CONFIG_HOME");
+    char *root = base && *base == '/' ? SDL_strdup(base) : joined(home, ".config");
+#endif
+    char *path = joined(root, "workbench2/config.json");
+    SDL_free(root);
+    return path;
+}
+
+// Run on a worker both at first launch and when reopening a deleted config.
+// Exclusive creation protects existing edits even when two instances start together.
+static bool ensure_config(void) {
+    SDL_PathInfo info;
+    if (SDL_GetPathInfo(config_path, &info))
+        return info.type == SDL_PATHTYPE_FILE;
+    char *parent = SDL_strdup(config_path);
+    if (!parent)
+        return false;
+#ifdef _WIN32
+    for (char *p = parent; *p; ++p)
+        if (*p == '\\') *p = '/';
+#endif
+    char *slash = SDL_strrchr(parent, '/');
+    if (slash && slash != parent) {
+        *slash = 0;
+        SDL_CreateDirectory(parent);
+    }
+    SDL_free(parent);
+    char *path = joined(SDL_GetBasePath(), "config.example.json");
+    size_t size;
+    char *data = SDL_LoadFile(path, &size);
+    bool ok = data && size && write_new(config_path, data, size, true);
+    SDL_free(data);
+    SDL_free(path);
+    return ok || (SDL_GetPathInfo(config_path, &info) && info.type == SDL_PATHTYPE_FILE);
+}
+
 static int SDLCALL monitor(void *unused) {
     (void)unused;
+    if (!ensure_config())
+        publish(NOTICE, SDL_strdup("Could not create config.json · check the configuration folder"));
     // Resolve redirected/localized folders off the UI thread, before the first config event.
     downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
     pictures = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
@@ -66,7 +130,7 @@ static int SDLCALL monitor(void *unused) {
     while (!SDL_GetAtomicInt(&closing)) {
         SDL_PathInfo info = {0};
         bool found = SDL_GetPathInfo(config_path, &info);
-        if (first || info.modify_time != prior.modify_time || info.size != prior.size) {
+        if (first || (found && (info.modify_time != prior.modify_time || info.size != prior.size))) {
             char *data = NULL;
             if (!found)
                 data = SDL_strdup("{}");
@@ -110,7 +174,7 @@ static void deliver_reply(void) {
                                                       SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, NULL);
             Sint64 length = SDL_GetIOSize(png);
             if (data && length > 0)
-                ok = write_new(capture, data, (size_t)length);
+                ok = write_new(capture, data, (size_t)length, false);
         }
         if (!ok)
             publish(FAILURE, SDL_strdup("Could not save capture · choose a new writable path"));
@@ -181,24 +245,7 @@ void services_start(void) {
     const char *dir = SDL_GetUserFolder(SDL_FOLDER_HOME);
     home = SDL_strdup(dir ? dir : "/");
     cwd = SDL_GetCurrentDirectory();
-    const char *override = SDL_getenv("WORKBENCH_CONFIG");
-    if (override && *override)
-        config = SDL_strdup(override);
-    else {
-#ifdef _WIN32
-        const char *base = SDL_getenv("APPDATA");
-#elif defined(__APPLE__)
-        const char *base = NULL;
-#else
-        const char *base = SDL_getenv("XDG_CONFIG_HOME");
-#endif
-        char *fallback = joined(home, ".config");
-        char *folder = joined(base && *base ? base : fallback, "workbench2");
-        config = joined(folder, "config.json");
-        SDL_free(fallback);
-        SDL_free(folder);
-    }
-    config_path = config;
+    config_path = settings_path();
     start(monitor, "settings", NULL);
 }
 void services_stop(void) {
@@ -229,6 +276,11 @@ int service_event(SDL_Event *e) {
         SDL_free(line);
         line = data;
         return 0;
+    case EDITOR_STARTED:
+        opening_editor = false;
+        if (!data)
+            return 0;
+        // Fall through to report a launch error to the UI and script.
     case FAILURE:
         SDL_free(event_text);
         event_text = data;
@@ -240,17 +292,30 @@ int service_event(SDL_Event *e) {
     }
     return 0;
 }
-static void open_config(void);
+static int SDLCALL edit_config(void *data) {
+    const char *editor = data;
+    char error[1024] = {0};
+    const char *args[] = {config_path};
+    bool ok = false;
+    if (!ensure_config())
+        SDL_snprintf(error, sizeof error, "Could not create %s", config_path);
+    else if (*editor)
+        ok = launch(editor, args, 1, error, sizeof error);
+    else
+        ok = open_text_editor(config_path, error, sizeof error);
+    SDL_free(data);
+    publish(EDITOR_STARTED, ok ? NULL : SDL_strdup(*error ? error : "Could not open text editor"));
+    return 0;
+}
+
 typedef struct {
     char *exe, **args;
     int n;
-    bool default_app, config;
+    bool default_app;
 } Launch;
 static Launch pending;
 static int SDLCALL run_app(void *data) {
     Launch *cmd = data;
-    if (cmd->config)
-        open_config();
     char error[1024] = {0};
     bool ok = cmd->default_app ? open_default(cmd->exe, error, sizeof error)
                                : launch(cmd->exe, (const char **)cmd->args, cmd->n, error, sizeof error);
@@ -262,25 +327,6 @@ static int SDLCALL run_app(void *data) {
     SDL_free(cmd->exe);
     SDL_free(cmd);
     return 0;
-}
-static void open_config(void) {
-    SDL_PathInfo info;
-    if (!SDL_GetPathInfo(config_path, &info)) {
-        char *parent = SDL_strdup(config_path);
-        char *slash = SDL_strrchr(parent, '/');
-        if (slash) {
-            *slash = 0;
-            SDL_CreateDirectory(parent);
-        }
-        SDL_free(parent);
-        char *path = joined(SDL_GetBasePath(), "config.example.json");
-        size_t size;
-        char *data = SDL_LoadFile(path, &size);
-        if (data)
-            write_new(config_path, data, size);
-        SDL_free(data);
-        SDL_free(path);
-    }
 }
 uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capacity) {
     const char *v = "";
@@ -317,6 +363,8 @@ uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capa
         v = settings;
     else if (IS(key, "config"))
         v = config_path;
+    else if (IS(key, "opening-editor"))
+        v = opening_editor ? "yes" : "";
     else if (IS(key, "scripting"))
         v = scripting ? "yes" : "";
     else if (IS(key, "script"))
@@ -392,16 +440,17 @@ bool host_send(SLICE(key), SLICE(value)) {
         pending.args = SDL_realloc(pending.args, (pending.n + 1) * sizeof(char *));
         pending.args[pending.n++] = s;
         return true;
-    } else if (IS(key, "open") || IS(key, "launch") || IS(key, "config")) {
+    } else if (IS(key, "config")) {
+        if (!opening_editor && s && start(edit_config, "editor", s)) {
+            opening_editor = true;
+            return true;
+        }
+        ok = opening_editor;
+    } else if (IS(key, "open") || IS(key, "launch")) {
         Launch *cmd = SDL_malloc(sizeof(*cmd));
         *cmd = pending;
         pending = (Launch){0};
         cmd->default_app = !IS(key, "launch");
-        if (IS(key, "config")) {
-            cmd->config = true;
-            SDL_free(s);
-            s = SDL_strdup(config_path);
-        }
         cmd->exe = s;
         start(run_app, "launch", cmd);
         return true;

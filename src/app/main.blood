@@ -59,7 +59,7 @@ pub fn run() -> i32 needs { Native } {
     let _=add_pane(mut a,start)
     let _=add_pane(mut a,a.home.clone())
     if !Native.graphics() { return 1 }
-    preset(mut a,2)
+    preset(mut a,a.settings.layout)
     let delay:i32=0
     while a.running {
         let e=Input {}

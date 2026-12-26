@@ -59,10 +59,24 @@ KDE uses the KIO MTP service from `kio-extras`. Windows uses Windows Portable De
 
 ## Configuration
 
-Ctrl+, creates a copy of [the example](config.example.json) on first use and opens it with your default editor. Workbench watches `$XDG_CONFIG_HOME/workbench2/config.json` (normally `~/.config/workbench2/config.json`) or `%APPDATA%/workbench2/config.json`. Set `WORKBENCH_CONFIG` to pick a different file. Saving valid JSON reloads the settings. Invalid edits keep the last good configuration. Palette changes last until another reload or restart.
+Workbench creates a copy of [the default settings](config.example.json) on first launch. Existing files are preserved. Save valid JSON to reload settings immediately. Invalid edits leave the last good settings active.
+
+| Platform | Configuration file |
+| --- | --- |
+| Linux | `$XDG_CONFIG_HOME/workbench2/config.json` or `~/.config/workbench2/config.json` |
+| Windows | `%APPDATA%\workbench2\config.json` |
+| macOS | `~/Library/Application Support/workbench2/config.json` |
+
+Press **Ctrl+,** or choose **Open config.json in text editor** from the command palette. An empty `editor` uses the desktop plain-text handler on Linux, Notepad on Windows and TextEdit on macOS. To use a specific editor, set `editor` to its executable name or path without arguments. Workbench passes the filename as one argument. Set `WORKBENCH_CONFIG` to use a different config file.
 
 ```json
 {
+  "editor": "",
+  "layout": 2,
+  "preview": false,
+  "previewWidth": 0,
+  "sortBy": "name",
+  "sortDescending": false,
   "rowHeight": 28,
   "showHidden": false,
   "thumbnails": true,
@@ -88,6 +102,8 @@ Ctrl+, creates a copy of [the example](config.example.json) on first use and ope
   ]
 }
 ```
+
+Set `layout` to 1–4 for the matching pane preset. Set `previewWidth` to 0 for automatic sizing or specify a width in pixels. Sort by `name`, `size`, `date` or `kind`. These preferences apply on startup and when their values change, so unrelated edits preserve your pane arrangement.
 
 The order of `places` sets the order in every pane. Home, Downloads, Pictures and Documents use the system locations by default. Add your own name and path to pin a folder. Relative paths start at your home folder. Use `"places": []` for drives only.
 

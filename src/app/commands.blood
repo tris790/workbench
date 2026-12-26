@@ -52,7 +52,7 @@ priv fn register(mut a: App) {
     command(mut a,"play","Play or pause media","Ctrl+Space")
     command(mut a,"zoom fit","Fit image to preview","Ctrl+0")
     command(mut a,"zoom 100","Actual image size","Ctrl+1")
-    command(mut a,"config","Edit configuration","Ctrl+,")
+    command(mut a,"config","Open config.json in text editor","Ctrl+,")
     command(mut a,"palette","Search commands","Ctrl+Shift+P")
     a.keys.insert("F1","palette")
     a.keys.insert("Backspace","parent")
@@ -384,7 +384,9 @@ priv fn action(mut a: App, line: str) needs { Native } {
     else if cmd is "copy" | "cut" | "copy-path" | "paste" | "mkdir" | "rename" | "trash" | "delete" {
         do_file(mut a,cmd,arg)
     } else if cmd == "cancel" { let _ = Native.send("cancel","") }
-    else if cmd == "config" { let _ = Native.send("config","") }
+    else if cmd == "config" {
+        if !Native.send("config",a.settings.editor) { reject(mut a,"Could not start the text editor") }
+    }
     else if cmd == "action" { custom_action(mut a,std.num.parse_u64(arg) ?? std.u64.MAX) }
     else if cmd == "locked" { notify(mut a,"Unlock or mount the device, then try again") }
     else if cmd == "next" || cmd == "previous" || cmd == "focus" {

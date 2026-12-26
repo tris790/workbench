@@ -1,4 +1,10 @@
 {
+  "editor": "",
+  "layout": 2,
+  "preview": false,
+  "previewWidth": 0,
+  "sortBy": "name",
+  "sortDescending": false,
   "rowHeight": 28,
   "size": true,
   "date": true,

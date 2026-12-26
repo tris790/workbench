@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <gio/gio.h>
+#include <gio/gdesktopappinfo.h>
 #include <gio/gunixmounts.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -12,6 +13,36 @@ bool open_default(const char *path, char *error, int capacity) {
     g_autofree char *uri = g_file_get_uri(file);
     g_autoptr(GError) err = NULL;
     bool ok = g_app_info_launch_default_for_uri(uri, NULL, &err);
+    if (!ok) SDL_SetError("%s", err->message);
+    return result(ok, error, capacity);
+}
+
+static bool text_handler(GAppInfo *app) {
+    if (!app) return false;
+    const char *categories = G_IS_DESKTOP_APP_INFO(app)
+        ? g_desktop_app_info_get_categories(G_DESKTOP_APP_INFO(app)) : NULL;
+    if (categories && strstr(categories, "WebBrowser;")) return false;
+    const char *const *types = g_app_info_get_supported_types(app);
+    return !types || !g_strv_contains(types, "x-scheme-handler/http");
+}
+
+bool open_text_editor(const char *path, char *error, int capacity) {
+    // Select by plain text first. Passing the URI to the default launcher would
+    // ask the desktop to choose again based on the .json extension.
+    g_autoptr(GAppInfo) app = g_app_info_get_default_for_type("text/plain", FALSE);
+    if (!text_handler(app)) {
+        g_clear_object(&app);
+        GList *handlers = g_app_info_get_all_for_type("text/plain");
+        for (GList *it = handlers; it && !app; it = it->next)
+            if (text_handler(it->data)) app = g_object_ref(it->data);
+        g_list_free_full(handlers, g_object_unref);
+    }
+    if (!app)
+        return result(SDL_SetError("No text editor found. Set editor in config.json."), error, capacity);
+    g_autoptr(GFile) file = g_file_new_for_path(path);
+    GList files = {.data = file};
+    g_autoptr(GError) err = NULL;
+    bool ok = g_app_info_launch(app, &files, NULL, &err);
     if (!ok) SDL_SetError("%s", err->message);
     return result(ok, error, capacity);
 }
