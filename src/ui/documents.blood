@@ -1,0 +1,155 @@
+namespace workbench
+
+// Compute hit targets and visual positions from the same compact title bar.
+priv fn document_buttons(p: Pane) -> Vec<Choice> {
+    let b=p.box
+    let buttons:Vec<Choice>=[]
+    let right=b.x+b.w-4
+    for cmd in ["close","maximize","export","save"] {
+        if cmd=="export" && p.document!="canvas" { continue }
+        let label=match cmd { "close"=>"×","export"=>if b.w>=405 {"Export PNG"} else {"PNG"},"maximize"=>"",_=>"Save" }
+        let w=if cmd is "close" | "maximize" {28} else {20+10*label.len().to_i32()}
+        if right-w<b.x+36 && cmd!="close" { continue }
+        right-=w
+        buttons.push(Choice {cmd:cmd.clone(),label,box:rect(right,b.y,w,BAR_HEIGHT)})
+    }
+    buttons
+}
+
+priv fn document_button(p: Pane, e: Input) -> str {
+    for item in document_buttons(p) { if inside(item.box,e.x,e.y) { return item.cmd.clone() } }
+    ""
+}
+
+priv fn paint_document(a: App, p: Pane) needs { Native } {
+    let b=p.box
+    let focus=a.focus==p.id && !a.preview_focus
+    Native.clip(b)
+    fill(b.x,b.y,b.w,BAR_HEIGHT,if focus {0x272c40} else {0x232534})
+    fill(b.x,b.y+BAR_HEIGHT-1,b.w,1,if a.drag=="dock" && a.drag_source==p.id {0x92b9ff}
+        else if focus {0x526486} else {0x303243})
+    let center=b.y+BAR_HEIGHT/2
+    let right=b.x+b.w-4
+    let changed=Native.document(p.id,"dirty","")
+    for item in document_buttons(p) {
+        let r=item.box
+        right=r.x
+        let hot=a.mode=="" && a.drag=="" && inside(r,a.mouse.x,a.mouse.y)
+        if hot { bar_highlight(r,false) }
+        if item.cmd=="maximize" {
+            Native.icon(if a.expanded {"Restore"} else {"Expand"},"",rect(r.x+6,r.y+6,15,15))
+            continue
+        }
+        let tint:u32=if hot {0xf2f5ff} else if item.cmd=="save" && changed {0xa0ccff} else {0xa8b1cb}
+        text(item.label,r.x+(r.w-Native.measure(item.label,0))/2,center,r.w,tint)
+    }
+    Native.icon(if p.document=="canvas" {"Canvas"} else {"Markdown"},"",rect(b.x+10,b.y+6,15,15))
+    let name=if changed {"• ${leaf(p.filename)}"} else {leaf(p.filename)}
+    let status=match p.io { "load"=>"Opening…","export"=>"Exporting…","save" | "save-as"=>"Saving…",
+        _=>fetch("doc-status",p.id,0) }
+    let w=Native.measure(status,0)
+    if status!="" && right-b.x>=w+112 && (p.io!="" || right-b.x>Native.measure(name,1)+w+60) {
+        right-=w+9
+        text(status,right,center,w,0x9caac6)
+        right-=9
+    }
+    Native.text(name,b.x+33,center,std.num.max(0,right-b.x-36),1,if focus {0xa7caff} else {0xd7dcee})
+    let area=document_area(b)
+    if area.w>0 && area.h>0 {
+        Native.clip(area)
+        if p.io=="load" { text("Opening…",area.x+15,area.y+23,area.w-30,0xa8b1cb) }
+        else { Native.document_draw(p.id,area,focus && a.mode=="") }
+    }
+    Native.clip(Rect {})
+}
+
+priv fn paint_document_dialog(mut a: App) needs { Native } {
+    let w=std.num.min(560,Native.width()-24)
+    let x=(Native.width()-w)/2
+    let y=std.num.max(6,(Native.height()-108)/3)
+    a.popup=rect(x,y,w,108)
+    Native.panel(a.popup)
+    let p=a.panes[a.focus]
+    if a.mode=="unsaved" {
+        Native.text("Save changes to ${leaf(p.filename)}?",x+14,y+26,w-28,1,0xe1e9fd)
+        let left=x+12
+        for i in 0..a.choices.len() {
+            let r=rect(left,y+55,(w-32)/3,35)
+            let hot=i==a.hot
+            Native.fill(r,if hot {0x3b5178} else {0x2e344d})
+            let label=a.choices[i].label
+            text(label,r.x+(r.w-Native.measure(label,0))/2,y+72,r.w,if i==1 {0xffb7af} else {0xe1e9fd})
+            a.choices[i].box=r
+            left+=r.w+4
+        }
+        return
+    }
+    let label=if a.mode=="export" { "Export PNG" } else { "Save as" }
+    Native.text(label,x+14,y+19,w-26,1,0xb2cfff)
+    let r=rect(x+w-102,y+72,90,28)
+    a.choices[0].box=r
+    Native.fill(r,if inside(r,a.mouse.x,a.mouse.y) {0x49669a} else {0x384e74})
+    let button=a.choices[0].label
+    Native.text(button,r.x+(r.w-Native.measure(button,1))/2,y+86,r.w,1,0xe1e9fd)
+    fill(x+11,y+35,w-22,33,0x1e2030)
+    paint_edit(a.edit,overlay_field(a.popup,a.mode),a.composition,"Name or full path")
+    text(p.path,x+14,y+86,w-126,0x9caac6)
+}
+
+priv fn document_key(mut a: App, key: str) needs { Native } {
+    let id=a.focus
+    let line=a.keys.get(key) ?? ""
+    let (cmd,_)=split_command(line)
+    let global=key!="Tab" && key!="Shift+Tab" && key!="Space" && document_command(cmd,a.panes[id].document)
+    if global { action(mut a,line) }
+    else if key=="Ctrl+W" { request_close(mut a,false) }
+    else { let _=document_event(a.panes[id],3,a.mouse,key) }
+}
+
+priv fn document_motion(mut a: App, e: Input) -> bool needs { Native } {
+    if a.drag=="document" {
+        a.mouse=e
+        if document_event(a.panes[a.drag_source],6,e,"") { a.dirty=true }
+        return true
+    }
+    if a.drag!="" || a.mode!="" { return false }
+    let handled=false
+    for id in a.order {
+        let p=a.panes[id]
+        if p.document=="" { continue }
+        let area=document_area(p.box)
+        let before=inside(area,a.mouse.x,a.mouse.y) && !(a.preview && inside(a.preview_box,a.mouse.x,a.mouse.y))
+        let now=inside(area,e.x,e.y) && !(a.preview && inside(a.preview_box,e.x,e.y))
+        if before || now {
+            let changed=document_event(p,6,if now {e} else {Input {x:-1,y:-1}},"")
+            if changed || now!=before { a.dirty=true }
+            handled=true
+        }
+    }
+    if handled {
+        if !a.dirty { Native.cursor(hover(a,e).cursor) }
+        a.mouse=e
+    }
+    handled
+}
+
+priv fn drop_image(mut a: App, to: u64, e: Input) needs { Native } {
+    let path=if a.drag=="incoming" {get("drop-path")} else if Native.picks(a.drag_source)==1 {
+        fetch("selected",a.drag_source,0)
+    } else {""}
+    if path=="" || path.starts_with("mtp:/") { notify(mut a,"Drop one local image");return }
+    focus_pane(mut a,to)
+    if !document_event(a.panes[to],22,e,path) { notify(mut a,"Drop a supported image file") }
+}
+
+test "document controls stay inside narrow title bars and hit the same action" {
+    let sizes:Vec<i32>=[132,196,360,720]
+    for width in sizes {
+        let p=Pane {id:0,cwd:"/",path:"/",document:"canvas",box:rect(224,16,width,300)}
+        for item in document_buttons(p) {
+            let r=item.box
+            assert r.x>=224 && r.x+r.w<=224+width
+            assert document_button(p,Input {x:r.x+1,y:18})==item.cmd
+        }
+    }
+}

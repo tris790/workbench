@@ -9,6 +9,13 @@ priv fn register(mut a: App) {
     a.commands.clear()
     a.keys = []
     command(mut a,"preview","Toggle preview","Space")
+    command(mut a,"canvas","New canvas","")
+    command(mut a,"markdown","New Markdown note","")
+    command(mut a,"edit-document","Edit in Markdown editor","")
+    command(mut a,"maximize","Maximize or restore document","F11")
+    command(mut a,"save","Save document","Ctrl+S")
+    command(mut a,"save-as","Save document as…","Ctrl+Shift+S")
+    command(mut a,"export","Export canvas as PNG…","Ctrl+Shift+E")
     command(mut a,"devices","Drives and devices","Alt+D")
     command(mut a,"places","Quick navigation","Alt+P")
     command(mut a,"commit","Keep current search folder","Ctrl+Enter")
@@ -29,6 +36,9 @@ priv fn register(mut a: App) {
     command(mut a,"balance","Balance panes","")
     command(mut a,"next","Next pane","Tab")
     command(mut a,"previous","Previous pane","Shift+Tab")
+    command(mut a,"undo","Undo","Ctrl+Z")
+    command(mut a,"redo","Redo","Ctrl+Shift+Z")
+    a.keys.insert("Ctrl+Y","redo")
     command(mut a,"mkdir","New directory","Ctrl+Shift+N")
     command(mut a,"new-file","New file","Ctrl+N")
     command(mut a,"rename","Rename","F2")
@@ -39,9 +49,9 @@ priv fn register(mut a: App) {
     command(mut a,"trash","Move to trash","Delete")
     command(mut a,"empty-trash",if a.windows { "Empty Trash · Recycle Bin…" } else { "Empty Trash…" },"")
     command(mut a,"delete","Delete permanently…","Shift+Delete")
-    command(mut a,"cancel","Cancel file operation","Ctrl+.")
+    command(mut a,"cancel","Cancel file operation","Ctrl+Shift+.")
     command(mut a,"all","Select all","Ctrl+A")
-    command(mut a,"hidden","Show hidden files","Ctrl+H")
+    command(mut a,"hidden","Show hidden files","Ctrl+.")
     command(mut a,"column size","Column · Size","")
     command(mut a,"column date","Column · Modified date","")
     command(mut a,"column kind","Column · Kind","")
@@ -56,6 +66,8 @@ priv fn register(mut a: App) {
     command(mut a,"zoom 100","Actual image size","Ctrl+1")
     command(mut a,"config","Open config.json in text editor","Ctrl+,")
     command(mut a,"palette","Search commands","Ctrl+Shift+P")
+    a.keys.insert("Ctrl+Tab","next")
+    a.keys.insert("Ctrl+Shift+Tab","previous")
     a.keys.insert("F1","palette")
     a.keys.insert("Backspace","parent")
     a.keys.insert("Shift+F10","context")
@@ -134,15 +146,21 @@ priv fn choices(mut a: App) needs { Native } {
     a.top = 0
     a.place_count = 0
     let p = a.focus
-    let target = target_type(a.panes[p])
+    let kind=a.panes[p].document.clone()
+    let target = if kind=="" {target_type(a.panes[p])} else {"document"}
     let remote = a.panes[p].path.starts_with("mtp:/")
     let distro = wsl_distro(a.panes[p].path,a.windows)
     let items: Vec<Choice> = []
     if places {
         let pins: Vec<Choice> = []
+        if !remote {
+            pins.push(Choice {label:"New canvas",cmd:"canvas",icon:"Canvas"})
+            pins.push(Choice {label:"New Markdown note",cmd:"markdown",icon:"Markdown"})
+        }
         add_places(mut pins,a)
         append_matches(mut a.choices,pins,a.edit.text)
         a.place_count = a.choices.len()
+        a.create_count=if !remote && a.edit.text=="" {2} else {0}
     } else if menu {
         let actions: Vec<str> = if target == "current" {
             if remote { ["paste","-","copy-path"] } else { ["mkdir","new-file","paste","-","copy-path"] }
@@ -154,6 +172,11 @@ priv fn choices(mut a: App) needs { Native } {
             if cmd == "-" { items.push(Choice {label:"",cmd:"-"}) }
             if cmd == "open" {
                 items.push(Choice {label:"Open",cmd:"open",hint:"Enter"})
+                if target=="file" && !remote {
+                    let type=document_kind(a.panes[p].pos.name)
+                    if type=="markdown" { items.push(Choice {label:"Open externally",cmd:"external"}) }
+                    else if type=="" { items.push(Choice {label:"Edit in Markdown editor",cmd:"edit-document"}) }
+                }
                 if a.windows && target=="file" && !remote {
                     items.push(Choice {label:"Open with…",cmd:"open-with"})
                 }
@@ -171,9 +194,19 @@ priv fn choices(mut a: App) needs { Native } {
         }
     } else if a.mode == "palette" {
         for c in a.commands {
+            let (base,_)=split_command(c.cmd)
+            if kind!="" && !document_command(base,kind) { continue }
+            if kind=="" && (c.cmd is "save" | "save-as" | "export" | "maximize") { continue }
+            if c.cmd=="edit-document" && (target!="file" || remote || document_kind(a.panes[p].pos.name)=="canvas") { continue }
+            if remote && (c.cmd is "canvas" | "markdown") { continue }
             if distro!="" && c.cmd=="trash" { continue }
             if remote && (c.cmd is "cut" | "trash" | "rename" | "delete" | "mkdir" | "new-file") { continue }
             let item = c.clone()
+            if kind!="" {
+                if c.cmd=="next" { item.hint="Ctrl+Tab" }
+                if c.cmd=="previous" { item.hint="Ctrl+Shift+Tab" }
+                if c.cmd=="preview" { item.hint="" }
+            }
             if item.cmd == "density" { item.hint = "${a.settings.row} px" }
             if item.cmd == "column size" { item.hint = enabled(a.settings.size) }
             if item.cmd == "column date" { item.hint = enabled(a.settings.date) }
@@ -193,12 +226,12 @@ priv fn choices(mut a: App) needs { Native } {
             }
         }
     }
-    if !menu {
+    if !menu && kind=="" {
         for i in 0..Native.devices().to_u64() {
             items.push(device_choice(i.to_i32(),places))
         }
     }
-    if !remote && (menu || a.mode=="palette") {
+    if kind=="" && !remote && (menu || a.mode=="palette") {
         for i in 0..a.settings.shortcuts.len() {
             let item = a.settings.shortcuts[i]
             if shortcut_matches(item,target,distro) {
@@ -235,11 +268,12 @@ priv fn overlay(mut a: App, mode: str, initial: str) needs { Native } {
     a.mode = mode.clone()
     if mode=="places" { a.preview_focus=false }
     a.edit = editor(initial,true)
+    a.edit_history = EditHistory {}
     a.composition = ""
     a.choices.clear()
     a.hot = 0
     a.wheel_rest = 0.0
-    if searchable(mode) { device_scan(mut a) }
+    if searchable(mode) && a.panes[a.focus].document=="" { device_scan(mut a) }
     if searchable(mode) || mode=="context" { choices(mut a) }
 }
 
@@ -316,7 +350,7 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
         }
         target = join(folder,name)
     }
-    if n==1 && !(op is "empty-trash" | "paste" | "mkdir" | "new-file") && Native.single(id)!=a.panes[id].pos.index {
+    if n==1 && !(op is "undo" | "redo" | "empty-trash" | "paste" | "mkdir" | "new-file") && Native.single(id)!=a.panes[id].pos.index {
         reject(mut a,"Selection changed · select the item again")
         return
     }
@@ -325,6 +359,9 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
     else if op == "cut" { notify(mut a,"Ready to move $n") }
     else if op == "copy-path" && n<=64 { notify(mut a,"Path copied") }
     else {
+        for p in mut a.panes {
+            if p.query.text=="" { p.query_history=EditHistory {} }
+        }
         a.working = true
         a.next_job = 0
         a.job_name = name.clone()
@@ -449,7 +486,38 @@ priv fn action(mut a: App, line: str) needs { Native } {
     let dest = current(a.panes[id])
     let hidden = a.settings.hidden
     a.dirty = true
-    if searchable(cmd) || cmd is "context" | "path" {
+    let kind=a.panes[id].document.clone()
+    if kind!="" && !document_command(cmd,kind) {
+        reject(mut a,"Select a file pane for that command")
+        return
+    }
+    if a.expanded && (cmd is "split" | "swap" | "dock" | "balance" | "preview") {
+        a.expanded=false
+        layout(mut a)
+    }
+    if cmd is "undo" | "redo" {
+        if kind!="" {
+            let _=document_event(a.panes[id],3,a.mouse,if cmd=="undo" {"Ctrl+Z"} else {"Ctrl+Shift+Z"})
+        } else if a.panes[id].query.text!="" || !a.panes[id].query_history.undo.is_empty() || !a.panes[id].query_history.redo.is_empty() {
+            let q=a.panes[id].query.clone()
+            let restored=recall_edit(mut a.panes[id].query_history,q,cmd=="redo")
+            filter(mut a.panes[id],restored,a.home,hidden)
+        } else if !a.preview_focus { do_file(mut a,cmd,"") }
+    }
+    else if cmd=="maximize" {
+        if kind!="" { a.expanded=!a.expanded;layout(mut a) }
+    }
+    else if cmd is "canvas" | "markdown" { open_document(mut a,cmd,arg) }
+    else if cmd=="external" {
+        if target_type(a.panes[id])=="file" && !dest.starts_with("mtp:/") { let _=Native.send("open",dest) }
+    }
+    else if cmd=="edit-document" {
+        if target_type(a.panes[id])=="file" { open_document(mut a,"markdown",dest) }
+        else { reject(mut a,"Select one text file") }
+    } else if cmd is "save" | "save-as" | "export" {
+        if kind!="" { save_document(mut a,cmd,arg,"") }
+    } else if cmd=="close" && kind!="" { request_close(mut a,false) }
+    else if searchable(cmd) || cmd is "context" | "path" {
         let initial = if cmd == "path" { a.panes[id].path.clone() } else { arg.clone() }
         if cmd == "context" {
             a.origin_x = a.panes[id].box.x+50
@@ -482,15 +550,21 @@ priv fn action(mut a: App, line: str) needs { Native } {
                 else {
                     let q=p.query.text
                     let head=q[0..q.len()-p.term.len()]
-                    let slash=if p.boundary || q=="~" { "/" } else { "" }
+                    let slash=if p.query.boundary || q=="~" { "/" } else { "" }
                     let completed="$head$slash${p.pos.name}/"
-                    filter(mut a.panes[id],editor(completed,false),a.home,hidden)
+                    change_filter(mut a.panes[id],editor(completed,false),a.home,hidden,false)
                 }
             }
             else if dest.starts_with("mtp:/") { notify(mut a,"Copy the file to a local folder to open it") }
+            else if document_kind(dest)!="" { open_document(mut a,document_kind(dest),dest) }
             else { let _ = Native.send("open",dest) }
         } else if a.panes[id].query.text != "" { notify(mut a,"No matching entry") }
-    } else if cmd == "filter" { filter(mut a.panes[id],editor(arg,false),a.home,hidden) }
+    } else if cmd == "filter" && arg!="" {
+        change_filter(mut a.panes[id],editor(arg,false),a.home,hidden,false)
+    } else if cmd == "filter" {
+        a.panes[id].query_history=EditHistory {}
+        filter(mut a.panes[id],Edit {},a.home,hidden)
+    }
     else if cmd is "select" | "toggle" | "extend" {
         let pos = Native.index(id,arg)
         if pos < 0 { pick(mut a.panes[id],-1,false,false,row);reject(mut a,"No entry named $arg") }
@@ -541,9 +615,9 @@ priv fn action(mut a: App, line: str) needs { Native } {
     else if cmd == "next" || cmd == "previous" || cmd == "focus" {
         let pos = std.num.parse_u64(arg) ?? 0
         if cmd == "focus" {
-            if pos > 0 && pos <= n { a.focus = a.order[pos-1] }
+            if pos > 0 && pos <= n { let to=a.order[pos-1];focus_pane(mut a,to) }
             else { reject(mut a,"Pane number out of range") }
-        } else { a.focus = if cmd == "next" { next } else { a.order[(index+n-1)%n] } }
+        } else { let to=if cmd=="next" {next} else {a.order[(index+n-1)%n]};focus_pane(mut a,to) }
         a.preview_focus = false
     } else if cmd == "layout" {
         let value = std.num.parse_u64(arg) ?? 0
@@ -564,7 +638,7 @@ priv fn action(mut a: App, line: str) needs { Native } {
         layout(mut a)
     } else if cmd == "preview" {
         a.preview = if arg=="on" { true } else if arg=="off" { false } else { !a.preview }
-        if a.preview && i<0 { pick(mut a.panes[id],0,false,false,row) }
+        if a.preview && kind=="" && i<0 { pick(mut a.panes[id],0,false,false,row) }
         a.preview_focus = false
         layout(mut a)
     } else if cmd is "zoom" | "pan" | "seek" | "play" {
@@ -590,7 +664,7 @@ priv fn action(mut a: App, line: str) needs { Native } {
         a.panes[id].desc = key == a.panes[id].sort && !a.panes[id].desc
         a.panes[id].sort = key
         request(mut a.panes[id],hidden,false)
-    } else if cmd == "quit" { a.running = false }
+    } else if cmd == "quit" { request_close(mut a,true) }
     else { reject(mut a,"Unknown command · $cmd") }
 }
 

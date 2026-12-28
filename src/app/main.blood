@@ -1,14 +1,20 @@
 namespace workbench
 
 priv fn sync_preview(mut a: App) needs { Native } {
-    let p=a.panes[a.focus]
+    if a.panes[a.focus].document=="" { a.file_focus=a.focus }
+    else if !a.order.contains(a.file_focus) || a.panes[a.file_focus].document!="" {
+        a.file_focus=a.focus
+        for i in a.order { if a.panes[i].document=="" { a.file_focus=i;break } }
+    }
+    let p=a.panes[a.file_focus]
     let path=if a.preview && p.pos.name!="" && !p.path.starts_with("mtp:/") { current(p) } else { "" }
-    let version=if a.windows && path!="" { fetch("version",a.focus,p.pos.index) } else { "" }
+    let version=if a.windows && path!="" { fetch("version",a.file_focus,p.pos.index) } else { "" }
     if path==a.showing && version!=a.showing_version {
         let _=Native.send("refresh","")
     }
     a.showing_version=move version
     if path!=a.showing {
+        if a.drag=="seek" { end_drag(mut a) }
         let _=Native.send("preview",path)
         a.showing=move path
         a.dirty=true
@@ -16,8 +22,9 @@ priv fn sync_preview(mut a: App) needs { Native } {
 }
 
 priv fn update(mut a: App, now:u64) -> bool needs { Native } {
-    let pending=false
+    let pending=poll_documents(mut a)
     for id in a.order {
+        if a.panes[id].document!="" { continue }
         if update_pane(mut a.panes[id],a.settings.row) { a.dirty=true }
         if Native.busy(id) || a.panes[id].pos.target!=a.panes[id].pos.offset { pending=true }
     }
@@ -39,7 +46,19 @@ priv fn update(mut a: App, now:u64) -> bool needs { Native } {
             if state<0 { reject(mut a,get("progress")) }
             else {
                 notify(mut a,get("progress"))
-                if a.job_name!="" && a.panes[a.job_pane].path==a.job_path {
+                let restored=normalize(get("restored"),a.windows)
+                if restored!="" {
+                    let dir=parent(restored)
+                    if a.panes[a.job_pane].path==dir { a.panes[a.job_pane].desired=leaf(restored) }
+                    else {
+                        for id in a.order {
+                            if a.panes[id].document=="" && a.panes[id].path==dir {
+                                a.panes[id].desired=leaf(restored)
+                                break
+                            }
+                        }
+                    }
+                } else if a.job_name!="" && a.panes[a.job_pane].path==a.job_path {
                     a.panes[a.job_pane].desired=a.job_name.clone()
                 }
             }

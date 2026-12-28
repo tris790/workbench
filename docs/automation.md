@@ -13,6 +13,7 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | Command | Effect |
 | --- | --- |
 | `commands` | List command IDs for palette entries and key bindings |
+| `undo`, `redo` | Reverse or reapply an edit in the focused field, filter or document, or a file operation across panes. Use `wait` after file actions. The default keys are `Ctrl+Z`, `Ctrl+Shift+Z` and `Ctrl+Y` |
 | `state` | Return panes in visual order, bounds, focused pane number, active modes, filter, cursor, selected count, errors, preview, `previewBounds` (empty when hidden), menu choices and the zero-based highlighted `choice` |
 | `list [start [limit]]` | Read the focused pane in display order. Starts at zero and defaults to 100 entries. Up to 4,096 per page |
 | `metrics` | Report SDL drivers, initial paint and first rows in ms, input-frame count and p95 to renderer submission for the last 2,048 measured frames |
@@ -25,6 +26,9 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | `focus N`, `next`, `previous`, `layout N` | Focus a one-based pane or choose a preset from 1 to 4 |
 | `split right`, `split bottom`, `swap [N]`, `close`, `balance` | Rearrange panes |
 | `dock 2 left`, `resize root 600` | Dock at left, right, top or bottom. Resize a split in thousandths of its parent |
+| `canvas [PATH]`, `markdown [PATH]`, `edit-document` | Create a tile, open a saved board or note by path, or edit the selected text file. Use `wait` after loading |
+| `save [PATH]`, `save-as [PATH]`, `export [PATH]` | Save the focused document, save a new copy, or export a canvas as PNG. Omitting a required path opens a prompt. Use `wait` before relying on the result |
+| `maximize`, `key F11` | Maximize the focused document or restore the previous tiles |
 | `column size`, `sort date`, `density`, `hidden`, `thumbnails` | Toggle settings. Columns accept size, kind and date. Sorting adds name. Repeat the current sort to reverse it |
 | `preview on`, `preview off`, `preview-width 520` | Show or hide the preview. Width controls the default sidebar (0 for automatic sizing). Use the split divider after docking |
 | `play`, `seek -5`, `zoom 2000`, `zoom fit`, `pan 40 -12` | Control playback, seek in seconds, zoom in percent, pan by pixels |
@@ -41,6 +45,16 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | `recover`, `quit` | Clear a reported failure or end the session |
 
 A failed command such as a missing selection blocks further mutations until `recover`. Inspect `state.error` and the individual pane errors after every operation. A script that exits with an uncleared command failure returns status 1. Launches and directory I/O can report errors asynchronously. The protocol addresses the process you launched. It does not take over a different running instance.
+
+## Undo and redo checks
+
+On Linux, run `python3 scripts/test-history.py` after building. It uses temporary files and an isolated Trash to test both redo shortcuts, focus, multi-item operations, collisions, partial failures and changes on disk.
+
+## Document checks
+
+For each tile, `state` reports `document` (empty, `canvas` or `markdown`), `filename`, `modified`, `status`, `busy` and `bounds`. When `expanded` is true the other panes remain in the layout with zero bounds. Use `key`, `text`, `down`, `motion`, `up` and `wheel` to drive the editors. The `close` command prompts on unsaved edits. An explicit script `quit` or stdin EOF ends the session without prompting. Save and wait first to retain edits.
+
+On Linux, run `make check-documents` with Python 3 and Pillow installed. This tests the canvas codec, deep zoom, drawing, local image links, code colors, text editing, pane controls and file conflict handling using temporary files.
 
 ## Audio preview checks
 
@@ -62,6 +76,6 @@ Run `bash scripts/test-scroll.sh` after building with jq installed. It mixes whe
 
 ## Long file operations
 
-While a job runs, `state.message` describes the action. `state.progress` is -2 while the bar is hidden, -1 for an animated bar, or 0–100 for the percentage of top-level selections processed. The bar appears after two seconds and disappears when the job ends. Ctrl+. cancels the job.
+While a job runs, `state.message` describes the action. `state.progress` is -2 while the bar is hidden, -1 for an animated bar, or 0–100 for the percentage of top-level selections processed. The bar appears after two seconds and disappears when the job ends. Ctrl+Shift+. cancels the job.
 
 On Linux, run `bash scripts/test-progress.sh` after building with Clang and jq installed. The test deletes 200 temporary files with a 50 ms delay per deletion. It checks that the bar stays hidden at 1.7 seconds, appears by 2.3 seconds, advances and disappears after completion. Set `SDL_VIDEO_DRIVER=wayland` to watch the test.

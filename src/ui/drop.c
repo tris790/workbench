@@ -114,6 +114,10 @@ static const char *next_path(void *ctx) {
     return path;
 }
 
+const char *drop_first(void) {
+    return !drop.error && drop.count == 1 ? drop.list->paths : NULL;
+}
+
 bool drop_copy(const char *destination) {
     if (drop.error)
         return SDL_SetError("%s", drop.error);

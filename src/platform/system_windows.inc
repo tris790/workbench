@@ -197,7 +197,8 @@ bool open_default(const char *path, char *error, int capacity) {
     return result(ok, error, capacity);
 }
 
-TrashResult native_trash(const char *path) {
+TrashResult native_trash(const char *path, char **recycled) {
+    (void)recycled;
     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     if (!check_hr(init, "Cannot access Recycle Bin")) return TRASH_FAILED;
     wchar_t *name = native_path(path);

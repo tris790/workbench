@@ -48,7 +48,7 @@ The [architecture proposal](../assets/design/architecture.md) covers implementat
 - Drag a divider to resize or double-click to balance. Drag a path or Alt-drag anywhere in a file pane or the preview without changing the selection.
 - Lightly highlight the drop zone while dragging. Drop on another pane's center to swap or an edge to dock. Escape cancels.
 - Highlight the hovered folder name in the path and show the same hand cursor as the quick navigation button. Click a name to navigate there, or click a slash or empty space to edit the full path. Support select all, copy, cut, paste, selection, Ctrl+Arrow word movement, Enter to navigate and Escape to cancel.
-- Open a compact popup from each pane's button or Alt+P. Show configurable Places and live Devices with total capacity centered beneath each device icon, usage bars and free space when available. Navigate only the invoking pane.
+- Open a compact popup from each pane's button or Alt+P. Offer new canvas and Markdown tiles here and in the command palette. Show configurable Places and live Devices with total capacity centered beneath each device icon, usage bars and free space when available. Navigate only the invoking pane.
 - Accept Windows UNC shares and mapped drives directly in the path bar without discovery. Integrate optional WSL distributions with Devices, refresh, file transfers, Explorer and context menus. Launch apps in the chosen environment with its path format. Support parent, back, forward, home and refresh. Keep temporary search locations out of navigation history.
 - Use a searchable command palette for configuration, advanced options, layout, columns, sorting, navigation, drives and devices.
 
@@ -76,24 +76,24 @@ The [architecture proposal](../assets/design/architecture.md) covers implementat
 - Keep jobs cancellable and report failures. After two seconds show the running action and a progress bar. Animate it when the total is unknown. Avoid silent overwrites, copying a folder into itself and recursively following symlinks.
 - Verify cross-device copies before removing sources. Prefer trash. On Linux, immediately delete without confirmation when GIO reports trash is unsupported. Confirm explicit permanent deletion (Shift+Delete) and the selection-independent Empty Trash palette action. Test only on disposable fixtures.
 
-## Previews and storage
+## Documents, previews and storage
 
+- Open canvases with the pen active and omit the instruction banner. Keep drawing tools active through repeated use, undo and redo. Show a live selection rectangle and support group edits. Ctrl+A then Delete clears the canvas in one undoable step, even with Ctrl held. Support vector drawing, freehand, colors, text, pasted images, editable boards and PNG export. Typing on a selected rectangle or ellipse edits a centered label that moves and resizes with the shape. Double-clicking canvas text selects the full label. Let users color text independently with the palette while editing or by Shift-clicking a swatch for a selection. Show binding points for arrows and keep connections attached during moves and resizes. Provide a fast Markdown editor with highlighted code and live image preview. Let users tile, dock and save documents, protecting unsaved work.
 - Start with preview hidden. Allow docking and swapping in both directions. Keep its position when hidden. Follow the focused selection and keep navigation responsive while decoding.
 - Zoom a focused image around the pointer from 1% to 2000% with the wheel. Drag to pan and double-click to fit.
-- Support images, playable video and broad previews including audio, text, code, PDFs, folders and archives. Provide a useful fallback for unknown files.
+- Support images, playable video and broad previews including audio, text, code, PDFs, folders and archives. Provide a useful fallback for unknown files. On audio and video timelines, show the target position and time on hover. Click or drag to seek without toggling playback.
 - Support multiple drives, USB keys and phones simultaneously. Handle connection, disconnection, locked devices and permission changes.
 - Allow editing phone files through local copies and non-overwriting uploads where supported.
 - Distinguish mounted paths from phone storage exposed through MTP or OS services. Offer only operations supported by the device.
 
 ## Mockup shortcuts
-
 These are current prototype bindings. Keep them adaptable to each OS.
-
 | Task | Keys |
 | --- | --- |
+| Undo and redo | Ctrl+Z undoes. Ctrl+Shift+Z and Ctrl+Y redo. Use Command on macOS. Keep field and document edits local. Share reversible file actions across file panes and protect changed files |
 | Commands and devices | Ctrl+Shift+P, F1 or right-click the path for commands. Alt+D for devices |
 | Navigate | Ctrl+L edits the path. Backspace or Alt+Up goes up. Alt+Left/Right goes back/forward. F5 refreshes |
-| Browse | Arrows, Home, End, Page Up/Down and Enter. Space toggles preview. Escape dismisses the current interaction |
+| Browse | Arrows, Home, End, Page Up/Down and Enter. Space toggles preview. Ctrl+. toggles hidden files. Ctrl+Shift+. cancels a file operation. Escape dismisses the current interaction |
 | Focus and layouts | Tab or Shift+Tab cycles panes. Alt+1 through Alt+4 chooses one, two, three or four panes |
 | Arrange | Alt+R splits right, Alt+B splits below, Alt+S swaps and Alt+W closes the focused pane |
 | Select and act | Ctrl+A selects all. Shift extends and Ctrl toggles selection. Shift+F10 opens the context menu |

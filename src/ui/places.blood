@@ -25,7 +25,7 @@ priv fn places_list(a: App) -> Rect {
 
 priv fn places_below(a: App) -> bool {
     let n = a.choices.len()
-    a.top+1<n && places_height(a.top,n,a.place_count)>places_list(a).h
+    a.top+1<n && places_height(a,a.top,n)>places_list(a).h
 }
 
 // The visible row under a point after scrolling, before the next paint.
@@ -34,7 +34,7 @@ priv fn place_at(a: App, x: i32, y: i32) -> u64 {
     let r = places_list(a)
     let last = a.top
     for i in a.top..a.choices.len() {
-        let end = places_height(a.top,i+1,a.place_count)
+        let end = places_height(a,a.top,i+1)
         if end>r.h { break }
         last=i
         let h = if i<a.place_count { PLACE_ROW } else { DRIVE_ROW }
@@ -43,10 +43,12 @@ priv fn place_at(a: App, x: i32, y: i32) -> u64 {
     std.num.clamp(a.hot,a.top,last)
 }
 
-priv fn places_height(first: u64, end: u64, count: u64) -> i32 {
+priv fn places_height(a: App, first: u64, end: u64) -> i32 {
+    let count=a.place_count
     let pins = std.num.min(count,end)-std.num.min(count,first)
     let drives = end-first-pins
     let h:i32 = 0
+    if first<a.create_count && end>a.create_count && count>a.create_count { h+=PLACE_HEADING }
     if pins>0 { h+=PLACE_HEADING+pins.to_i32()*PLACE_ROW }
     if drives>0 { h+=PLACE_HEADING+drives.to_i32()*DRIVE_ROW }
     h
@@ -94,7 +96,7 @@ priv fn paint_places(mut a: App) needs { Native } {
     let search = a.edit.text!="" || a.composition!=""
     let header = if search { PALETTE_HEADER } else { 0 }
     let status = n==0 || (!search && n==pins)
-    let body = places_height(0,n,pins)+if status { PLACE_HEADING+PLACE_ROW } else { 0 }
+    let body = places_height(a,0,n)+if status { PLACE_HEADING+PLACE_ROW } else { 0 }
     let width = std.num.min(315,Native.width()-12)
     let x = std.num.clamp(anchor.x,4,Native.width()-width-4)
     let below = Native.height()-anchor.y-anchor.h-8
@@ -114,7 +116,7 @@ priv fn paint_places(mut a: App) needs { Native } {
     // Keep the section title with the focused row, even in a short bottom pane.
     if body<=room { a.top=0 }
     if a.hot<a.top { a.top=a.hot }
-    while a.top<a.hot && places_height(a.top,a.hot+1,pins)>room { a.top+=1 }
+    while a.top<a.hot && places_height(a,a.top,a.hot+1)>room { a.top+=1 }
     let yy = y+header+6
     let bottom = y+height-6
     let here = "cd ${a.panes[a.focus].path}"
@@ -124,10 +126,10 @@ priv fn paint_places(mut a: App) needs { Native } {
         if i!=end { continue }
         let drive = i>=pins
         let h = if drive { DRIVE_ROW } else { PLACE_ROW }
-        let title = i==a.top || i==pins
+        let title = i==a.top || i==pins || i==a.create_count
         if yy+h+(if title { PLACE_HEADING } else { 0 })>bottom { continue }
         if title {
-            places_heading(if drive { "DEVICES" } else { "PLACES" },panel,yy)
+            places_heading(if drive { "DEVICES" } else if i<a.create_count { "CREATE" } else if search { "MATCHES" } else { "PLACES" },panel,yy)
             yy+=PLACE_HEADING
         }
         a.choices[i].box=rect(x+6,yy,width-12,h)

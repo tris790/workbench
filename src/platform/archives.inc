@@ -209,7 +209,7 @@ static bool extract_archive(const char *path, const char *dir) {
 }
 
 // Build privately beside the destination and publish only a complete result.
-static bool archive_job(Job *job) {
+static bool archive_job(Job *job, char **published) {
     g_auto(ArchiveLocale) locale = archive_locale();
     const char *first = job->next ? job->next(job->ctx) : job->sources[0];
     if (!first || !*filename(first) || remote(first))
@@ -248,5 +248,6 @@ static bool archive_job(Job *job) {
     close_dir(&scratch);
     if (!erase_node(stage, &created, true))
         return SDL_SetError("Partial archive left in %s", temp);
+    if (ok) *published = g_steal_pointer(&name);
     return ok || SDL_SetError("%s", reason);
 }

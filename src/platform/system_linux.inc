@@ -54,10 +54,23 @@ bool open_text_editor(const char *path, char *error, int capacity) {
 
 #include "app_icons_linux.inc"
 
-TrashResult native_trash(const char *path) {
+TrashResult native_trash(const char *path, char **recycled) {
     g_autoptr(GFile) file = g_file_new_for_path(path);
     g_autoptr(GError) err = NULL;
-    if (g_file_trash(file, NULL, &err)) return TRASH_DONE;
+    // Follow the exact directory entry across GIO's rename, even when Trash
+    // already contains several items with this name. Never guess by basename.
+    int fd = open(path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    bool ok = g_file_trash(file, NULL, &err);
+    if (fd >= 0) {
+        if (ok) {
+            char link[64];
+            SDL_snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+            g_autofree char *dest = g_file_read_link(link, NULL);
+            if (dest && strcmp(dest, path)) *recycled = strdup(dest);
+        }
+        close(fd);
+    }
+    if (ok) return TRASH_DONE;
     if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)) return TRASH_UNSUPPORTED;
     SDL_SetError("%s", err->message);
     return TRASH_FAILED;

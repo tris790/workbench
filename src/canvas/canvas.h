@@ -1,0 +1,27 @@
+#pragma once
+#include "ui/draw.h"
+
+typedef struct Canvas Canvas;
+
+Canvas *canvas_new(void);
+void canvas_free(Canvas *c);
+bool canvas_dirty(Canvas *c);
+void canvas_saved(Canvas *c);
+Canvas *canvas_snapshot(Canvas *c);
+void canvas_saved_snapshot(Canvas *c, Canvas *snapshot);
+bool canvas_busy(Canvas *c);
+bool canvas_inking(Canvas *c);
+bool canvas_writing(Canvas *c);
+bool canvas_tick(Canvas *c);
+const char *canvas_status(Canvas *c);
+
+void canvas_draw(Canvas *c, Rect area, bool focused);
+int canvas_cursor(Canvas *c, Rect area, const Input *e);
+bool canvas_event(Canvas *c, Rect area, int type, const Input *e, const char *text);
+
+// A worker may call these with exclusive access. Load into a fresh canvas.
+// On success, the owner should SDL_free the returned buffer.
+bool canvas_load(Canvas *c, const void *data, size_t size);
+void *canvas_save(Canvas *c, size_t *size);
+void *canvas_png(Canvas *c, size_t *size);
+SDL_Surface *canvas_preview(const void *data, size_t size);

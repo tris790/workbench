@@ -95,3 +95,12 @@ ifeq ($(WINDOWS),1)
 else
 	bash scripts/install-linux.sh "$(BUILD)" "$(PREFIX)"
 endif
+
+.PHONY: check-documents
+check-documents: all $(BUILD)/test-canvas
+	$(BUILD)/test-canvas
+	python3 scripts/test-documents.py $(APP)
+	python3 scripts/tests/markdown.py $(APP)
+
+$(BUILD)/test-canvas: scripts/tests/canvas.c $(filter $(BUILD)/canvas/%,$(OBJECTS)) $(BUILD)/preview/inspect.o $(BUILD)/preview/media.o
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@

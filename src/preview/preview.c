@@ -336,10 +336,45 @@ void preview_toggle_play(void) {
     request_load(view.shown.playing);
 }
 
+enum { LINE_HEIGHT = 22, MEDIA_FOOTER = LINE_HEIGHT + 24 };
+
+static SDL_FRect seek_track(void) {
+    SDL_FRect a = view.area;
+    return (SDL_FRect){a.x + 14, a.y + a.h - MEDIA_FOOTER, a.w - 28, 2};
+}
+
+static bool seekable(SDL_FRect track) {
+    return playable() && view.shown.duration > 0 && track.w > 0 && track.y >= view.area.y;
+}
+
+bool preview_seek_hit(float x, float y) {
+    SDL_FRect track = seek_track();
+    // Leave room for the handle at both ends, even while the rail is thin.
+    return seekable(track) && x >= track.x - 6 && x <= track.x + track.w + 6 &&
+           y >= track.y - 10 && y < track.y + track.h + 10;
+}
+
+static double seek_position(double seconds) {
+    // Stay just inside EOF without losing the last tenth of a short clip.
+    double duration = view.shown.duration;
+    double end = duration > 0 ? duration - fmin(.1, duration * .001) : 86400;
+    return SDL_clamp(seconds, 0, end);
+}
+
+static double track_time(SDL_FRect track, float x) {
+    return seek_position(view.shown.duration * (x - track.x) / track.w);
+}
+
+void preview_seek_at(float x) {
+    SDL_FRect track = seek_track();
+    if (!seekable(track)) return;
+    view.shown.position = track_time(track, x);
+    request_load(true);
+}
+
 void preview_seek(double seconds) {
     if (!playable() || !isfinite(seconds)) return;
-    double end = view.shown.duration > 0 ? fmax(0, view.shown.duration - .1) : 86400;
-    view.shown.position = SDL_clamp(view.shown.position + seconds, 0, end);
+    view.shown.position = seek_position(view.shown.position + seconds);
     request_load(true);
 }
 
@@ -410,24 +445,73 @@ static void center_text(const char *text, float y, int style, Uint32 color) {
     draw_text(text, view.area.x + fmaxf(8, (view.area.w-w)/2), y, view.area.w-16, style, color);
 }
 
-enum { LINE_HEIGHT = 22, MEDIA_FOOTER = LINE_HEIGHT + 24 };
+static void seek_dot(float x, float y, int r, Uint32 color) {
+    for (int i = 0; i < r; ++i) {
+        float w = roundf(sqrtf(r*r - (i+.5f)*(i+.5f)));
+        box(x-w, y-i-1, w*2, 1, color);
+        box(x-w, y+i, w*2, 1, color);
+    }
+}
 
-static void controls(void) {
+static void media_time(char *text, size_t size, double seconds) {
+    // At the end of the track, display the endpoint despite the decoder's EOF margin.
+    if (view.shown.duration > 0 && seconds >= seek_position(view.shown.duration))
+        seconds = view.shown.duration;
+    int t = (int)fmin(seconds, 1e9);
+    if (view.shown.duration > 0 && view.shown.duration < 10)
+        SDL_snprintf(text, size, "0:%02d.%d", t, (int)(seconds*10) % 10);
+    else if (view.shown.duration >= 3600)
+        SDL_snprintf(text, size, "%d:%02d:%02d", t/3600, t/60%60, t%60);
+    else
+        SDL_snprintf(text, size, "%d:%02d", t/60, t%60);
+}
+
+// Return false when the timestamp needs to use the timer row in a short split.
+static bool seek_hint(SDL_FRect track, float head, float x, bool scrubbing, const char *hint) {
     SDL_FRect a = view.area;
+    float target = SDL_clamp(x, track.x, track.x + track.w);
+    float center = track.y + track.h/2;
+    box(fminf(head, target), center-2, fabsf(target-head), 4, 0x657faf);
+    seek_dot(head, center, 4, 0x92b9ff);
+    seek_dot(target, center, scrubbing ? 9 : 7, scrubbing ? 0x465a80 : 0x1d1e2a);
+    seek_dot(target, center, scrubbing ? 6 : 5, 0xeff5ff);
+
+    int width = text_width(hint, 1) + 18;
+    if (width > a.w-12 || center-44 < a.y) return false;
+    int left = (int)SDL_clamp(target - width/2, a.x+6, a.x+a.w-6-width);
+    host_panel(&(Rect){left, (int)center-44, width, 30});
+    draw_text(hint, left+9, center-40, width-18, 1, 0xeff5ff);
+    return true;
+}
+
+static void controls(SDL_FPoint pointer, bool scrubbing) {
+    SDL_FRect track = seek_track();
+    if (track.w <= 0) return;
     double duration = view.shown.duration, elapsed = view.shown.position;
     float fraction = duration > 0 ? (float)SDL_clamp(elapsed / duration, 0., 1.) : 0;
-    float y = a.y + a.h - MEDIA_FOOTER;
-    box(a.x + 14, y, a.w - 28, 2, 0x3b4056);
-    box(a.x + 14, y, (a.w - 28) * fraction, 2, 0x8bb4fa);
-    char timer[80];
-    int pos = (int)fmin(elapsed, 1e9), total = (int)fmin(duration, 1e9);
-    SDL_snprintf(timer, sizeof(timer), "%d:%02d / %d:%02d", pos/60, pos%60, total/60, total%60);
-    float available = a.w - 28 - text_width("Pause", 1) - 10;
-    if (text_width(timer, 0) > available)
-        SDL_snprintf(timer, sizeof(timer), "%d:%02d", pos/60, pos%60);
-    float tw = (float)text_width(timer, 0);
-    if (tw <= available) draw_text(timer, a.x+a.w-14-tw, y+12, tw, 0, 0xa8b1cb);
-    draw_text(view.shown.playing ? "Pause" : "Play", a.x+14, y+12, a.w-28, 1, 0x92b9ff);
+    float played = roundf(track.w * fraction);
+    bool aim = scrubbing ? seekable(track) : preview_seek_hit(pointer.x, pointer.y);
+    float y = track.y, h = aim ? 4 : track.h;
+    box(track.x, y + (track.h-h)/2, track.w, h, 0x3b4056);
+    box(track.x, y + (track.h-h)/2, played, h, 0x8bb4fa);
+    draw_text(view.shown.playing ? "Pause" : "Play", track.x, y+12, track.w, 1, 0x92b9ff);
+    float available = track.w - text_width("Pause", 1) - 10;
+    if (aim) {
+        char hint[32];
+        media_time(hint, sizeof hint, track_time(track, pointer.x));
+        if (!seek_hint(track, track.x + played, pointer.x, scrubbing, hint)) {
+            float tw = (float)text_width(hint, 1);
+            if (tw <= available) draw_text(hint, track.x+track.w-tw, y+12, tw, 1, 0xeff5ff);
+            return;
+        }
+    }
+    char pos[32], total[32], timer[80];
+    media_time(pos, sizeof pos, elapsed);
+    media_time(total, sizeof total, duration);
+    SDL_snprintf(timer, sizeof timer, "%s / %s", pos, total);
+    const char *label = text_width(timer, 0) <= available ? timer : pos;
+    float tw = (float)text_width(label, 0);
+    if (tw <= available) draw_text(label, track.x+track.w-tw, y+12, tw, 0, 0xa8b1cb);
 }
 
 // Reflow only when the width changes. A tab expands to at most four
@@ -570,7 +654,7 @@ static void draw_bitmap(void) {
     }
 }
 
-void preview_draw(SDL_FRect area) {
+void preview_draw(SDL_FRect area, SDL_FPoint pointer, bool scrubbing) {
     view.area = area;
     if (area.w < 20 || area.h < 20) return;
     SDL_Rect clip = {(int)area.x, (int)area.y, (int)area.w, (int)area.h}, previous;
@@ -605,6 +689,6 @@ void preview_draw(SDL_FRect area) {
     } else {
         center_text(view.busy ? "Loading…" : "Select a file", center, 0, 0x959eb8);
     }
-    if (playable()) controls();
+    if (playable()) controls(pointer, scrubbing);
     SDL_SetRenderClipRect(view.renderer, clipped ? &previous : NULL);
 }

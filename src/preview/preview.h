@@ -11,8 +11,10 @@ bool preview_busy(void);
 const char *preview_status(void);
 void preview_toggle_play(void);
 void preview_seek(double seconds);
+bool preview_seek_hit(float x, float y);
+void preview_seek_at(float x);
 void preview_scroll(int lines);
-void preview_draw(SDL_FRect area);
+void preview_draw(SDL_FRect area, SDL_FPoint pointer, bool scrubbing);
 
 // Borrowed until eviction. A pending or unsupported image returns NULL.
 SDL_Texture *preview_app_icon(bool terminal, const char *editor);

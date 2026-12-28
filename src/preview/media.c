@@ -65,6 +65,7 @@ static AVCodecContext *decoder(Player *p, int index) {
     AVCodecContext *c = avcodec_alloc_context3(codec);
     if (!c) return NULL;
     if (avcodec_parameters_to_context(c, params) < 0) goto failed;
+    c->pkt_timebase = p->format->streams[index]->time_base;
     c->max_pixels = p->image ? 64000000 : 17000000;
     c->max_samples = 1 << 20;
     c->thread_count = p->request->thumbnail ? 1 : 2;
@@ -293,9 +294,25 @@ static bool receive(Player *p, AVCodecContext *decoder, AVPacket *packet, Previe
     while (!cancelled(p) && avcodec_receive_frame(decoder, p->frame) == 0) {
         bool video = decoder == p->video;
         int index = video ? p->video_index : p->audio_index;
-        AVRational units = p->format->streams[index]->time_base;
+        AVStream *stream = p->format->streams[index];
+        double units = av_q2d(stream->time_base);
         int64_t pts = p->frame->best_effort_timestamp;
-        double t = pts == AV_NOPTS_VALUE ? p->position : pts * av_q2d(units) - p->start;
+        double t = pts == AV_NOPTS_VALUE ? p->position : pts * units - p->start;
+        // Present the frame covering the seek time, even at low frame rates.
+        // Hold the last picture if the audio track runs longer.
+        if (video && t < p->request->position) {
+#if LIBAVUTIL_VERSION_MAJOR >= 58
+            int64_t duration = p->frame->duration;
+#else
+            int64_t duration = p->frame->pkt_duration;
+#endif
+            if (duration > 0) {
+                double start = stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time;
+                bool last = stream->duration > 0 && pts - start + duration >= stream->duration;
+                if (!last && t + duration * units <= p->request->position) continue;
+                t = p->request->position;
+            }
+        }
         if (t < p->request->position - .05) continue;
         if (!p->request->play) {
             if (!video) continue;

@@ -255,9 +255,22 @@ static const char *next_source(void *ctx) {
 }
 
 static Sources *clipboard, *args_source;
-static bool cut, running;
+static bool cut, running, file_clipboard_current;
+
+void clipboard_changed(void) {
+    file_clipboard_current = false;
+}
+
+// A single file copied inside Workbench may be pasted as an embedded image.
+// Keep this independent of the multi-file iterator used for file transfers.
+const char *clipboard_file(void) {
+    if (!file_clipboard_current || !clipboard || clipboard->selection.count != 1)
+        return NULL;
+    return clipboard->path ? clipboard->path : next_source(clipboard);
+}
 static char message[1536];
 static Uint64 progress_after;
+static const char *restored;
 static int percent;
 
 int32_t host_progress(void) {
@@ -350,6 +363,8 @@ static bool act(Listing *l, SLICE(op), char *destination) {
     }
     if (running || text_worker)
         return SDL_SetError("Another operation is running");
+    if (IS(op, "undo") || IS(op, "redo"))
+        return running = jobs_start(IS(op, "undo") ? OP_UNDO : OP_REDO, NULL, 0, NULL);
     if (IS(op, "empty-trash"))
         return running = jobs_start(OP_EMPTY_TRASH, NULL, 0, NULL);
     if (IS(op, "receive"))
@@ -362,6 +377,7 @@ static bool act(Listing *l, SLICE(op), char *destination) {
             return false;
         release_sources(clipboard);
         clipboard = src;
+        file_clipboard_current = true;
         cut = IS(op, "cut");
         return true;
     }
@@ -427,6 +443,7 @@ bool host_act(uint64_t id, SLICE(op), SLICE(target)) {
 }
 
 int32_t host_task(void) {
+    restored = NULL;
     if (text_worker) {
         if (!atomic_load(&text_ready))
             return 1;
@@ -451,6 +468,7 @@ int32_t host_task(void) {
         return 1;
     }
     running = false;
+    restored = p.restored;
     if (*p.error)
         SDL_snprintf(message, sizeof message, "%s · %s", p.message, p.error);
     else
@@ -460,6 +478,10 @@ int32_t host_task(void) {
 
 const char *task_message(void) {
     return message;
+}
+
+const char *task_restored(void) {
+    return restored;
 }
 
 void task_cancel(void) {

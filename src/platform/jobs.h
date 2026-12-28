@@ -2,12 +2,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef enum { OP_COPY, OP_MOVE, OP_TRASH, OP_DELETE, OP_RENAME, OP_MKDIR, OP_NEW_FILE, OP_COMPRESS, OP_DECOMPRESS, OP_EMPTY_TRASH } Operation;
+typedef enum { OP_COPY, OP_MOVE, OP_TRASH, OP_DELETE, OP_RENAME, OP_MKDIR, OP_NEW_FILE, OP_COMPRESS, OP_DECOMPRESS, OP_EMPTY_TRASH, OP_UNDO, OP_REDO } Operation;
 typedef struct {
     bool busy, cancelled;
     uint64_t files, bytes;
     int completed, total; // top-level selection, independent of recursive file counts
     char message[512], error[1024];
+    const char *restored; // Completed single-item replay, valid until the next job.
 } Progress;
 
 // Call start/shutdown from the owner thread. Arguments are copied before start

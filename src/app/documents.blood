@@ -1,0 +1,251 @@
+namespace workbench
+
+priv fn document_area(b: Rect) -> Rect {
+    rect(b.x,b.y+BAR_HEIGHT,b.w,b.h-BAR_HEIGHT)
+}
+
+priv fn document_event(p: Pane, kind: i32, e: Input, value: str) -> bool needs { Native } {
+    p.document!="" && Native.document_event(p.id,document_area(p.box),kind,e,value)
+}
+
+priv fn focus_pane(mut a: App, id: u64) needs { Native } {
+    if a.focus!=id || a.preview_focus {
+        let _=document_event(a.panes[a.focus],13,a.mouse,"")
+    }
+    if a.focus!=id && a.expanded {
+        a.expanded=false
+        layout(mut a)
+    }
+    a.focus=id
+    if a.panes[id].document=="" { a.file_focus=id }
+    a.preview_focus=false
+    a.dirty=true
+}
+
+priv fn document_kind(name: str) -> str {
+    let s=std.text.ascii_lower_str(name)
+    if s.ends_with(".wbc") { return "canvas" }
+    if s.ends_with(".md") || s.ends_with(".markdown") || s.ends_with(".mdown") { return "markdown" }
+    ""
+}
+
+priv fn document_command(cmd: str, kind: str) -> bool {
+    (cmd is "canvas" | "markdown" | "save" | "save-as" | "undo" | "redo" | "palette" | "config" | "quit" | "cancel" |
+        "next" | "previous" | "focus" | "layout" | "split" | "swap" | "dock" | "close" | "balance" | "preview" | "maximize") ||
+        (cmd=="export" && kind=="canvas")
+}
+
+priv fn open_document(mut a: App, kind: str, file: str) needs { Native } {
+    let folder=a.panes[a.focus].path.clone()
+    if folder.starts_with("mtp:/") {
+        reject(mut a,"Choose a local folder for documents")
+        return
+    }
+    let path=if file!="" { resolve(folder,normalize(file,a.windows),a.home,false) }
+        else { join(folder,if kind=="canvas" {"Untitled.wbc"} else {"Untitled.md"}) }
+    if path.starts_with("mtp:/") || path.contains("\0") {
+        reject(mut a,"Choose a local file")
+        return
+    }
+    if file!="" {
+        let existing=std.u64.MAX
+        for i in a.order {
+            let p=a.panes[i]
+            if p.document!="" && (p.saved_file || p.io=="load") && p.filename==path { existing=i }
+        }
+        if existing!=std.u64.MAX { focus_pane(mut a,existing);return }
+    }
+    let id=a.panes.len()
+    // Preserve the directory, history and selection of parked file panes.
+    for i in 0..a.panes.len() {
+        if !a.order.contains(i) && (a.panes[i].path=="" || id>=32) { id=i;break }
+    }
+    if id>=32 { notify(mut a,"32 panes open");return }
+    if !Native.document(id,kind,path) {
+        reject(mut a,fetch("doc-error",id,0))
+        return
+    }
+    let p=Pane {id,cwd:parent(path),path:parent(path),document:kind.clone(),filename:path.clone(),pending:false}
+    if file!="" {
+        if !Native.document(id,"load",path) {
+            reject(mut a,fetch("doc-error",id,0))
+            let _=Native.document(id,"close","")
+            return
+        }
+        p.io="load"
+        p.destination=path.clone()
+    }
+    if a.expanded { a.expanded=false;layout(mut a) }
+    if id==a.panes.len() { a.panes.push(move p) }
+    else {
+        Native.selection(id,5,0,0)
+        a.panes[id]=move p
+    }
+    // Give the first document room alongside the browser group. Stack it
+    // below on narrow windows so its controls retain the full window width.
+    let largest=std.u64.MAX
+    let size:i32=0
+    for i in a.order {
+        let b=a.panes[i].box
+        if a.panes[i].document!="" && b.w*b.h>size { size=b.w*b.h;largest=i }
+    }
+    if largest==std.u64.MAX {
+        let root=a.root
+        let box=a.tiles[root].box
+        let tile=slot(mut a,Tile {pane:id})
+        a.root=slot(mut a,Tile {axis:if box.w<760 && box.h>460 {2} else {1},first:root,second:tile,ratio:420})
+    } else {
+        let b=a.panes[largest].box
+        attach(mut a,id,largest,if b.w>b.h*3/2 {"right"} else {"bottom"})
+    }
+    focus_pane(mut a,id)
+    layout(mut a)
+}
+
+priv fn remove_document(mut a: App, id: u64) needs { Native } {
+    if a.drag!="" { end_drag(mut a) }
+    if a.focus==id { a.expanded=false;dismiss(mut a) }
+    let _=Native.document(id,"close","")
+    let path=a.panes[id].path.clone()
+    a.panes[id]=Pane {id,cwd:path.clone(),path:"",sort:a.settings.sort,desc:a.settings.descending}
+    if a.order.len()==1 { navigate(mut a.panes[id],path,false,a.settings.hidden) }
+    else {
+        let index=where_is(a.order,id)
+        detach(mut a,id)
+        if id==a.focus {
+            a.focus=a.order[if index==0 {1} else {index-1}]
+        }
+    }
+    a.preview_focus=false
+    a.dirty=true
+    layout(mut a)
+}
+
+priv fn request_close(mut a: App, quitting: bool) needs { Native } {
+    let prompt=std.u64.MAX
+    for i in a.order {
+        let p=a.panes[i]
+        if p.document=="" || (!quitting && i!=a.focus) { continue }
+        if p.io!="" || (p.document=="canvas" && Native.document(i,"busy","")) {
+            notify(mut a,"Wait for the document operation to finish")
+            return
+        }
+        if Native.document(i,"dirty","") { prompt=i;break }
+    }
+    if prompt!=std.u64.MAX {
+        focus_pane(mut a,prompt)
+        overlay(mut a,"unsaved","")
+        a.closing=if quitting { "quit" } else { "close" }
+        a.choices=[Choice {label:"Save",cmd:"save"},Choice {label:"Discard",cmd:"discard"},Choice {label:"Cancel",cmd:"cancel"}]
+    } else if quitting { a.running=false }
+    else { let id=a.focus;remove_document(mut a,id) }
+}
+
+priv fn finish_close(mut a: App, id: u64, intent: str) needs { Native } {
+    if intent=="" { return }
+    remove_document(mut a,id)
+    if intent=="quit" { request_close(mut a,true) }
+}
+
+priv fn save_name(p: Pane, export: bool) -> str {
+    let name=leaf(p.filename)
+    if !export { return name }
+    let i=name.rfind(".") ?? name.len()
+    "${name[0..i]}.png"
+}
+
+priv fn save_document(mut a: App, cmd: str, value: str, intent: str) needs { Native } {
+    let id=a.focus
+    let export=cmd=="export"
+    let p=a.panes[id]
+    if p.io!="" { notify(mut a,"Document operation in progress");return }
+    let direct=cmd=="save" && p.saved_file && value==""
+    if !direct && value=="" {
+        let name=save_name(p,export)
+        overlay(mut a,if export {"export"} else {"save-as"},name)
+        a.choices=[Choice {label:if export {"Export"} else {"Save"},cmd:cmd.clone()}]
+        // A new document can infer its extension. When copying an existing
+        // text file, preserve its suffix while the user edits the stem.
+        if p.saved_file && !export { a.edit.caret=name.rfind(".") ?? name.len() }
+        a.closing=intent.clone()
+        return
+    }
+    let input=normalize(value,a.windows)
+    if !direct && (input.contains("\0") || input.starts_with("mtp:/") || (leaf(input) is "" | "." | "..")) {
+        reject(mut a,"Enter a local file name")
+        return
+    }
+    let path=if direct {p.filename.clone()} else {resolve(p.path,input,a.home,false)}
+    if export && !std.text.ascii_lower_str(path).ends_with(".png") { path.push(".png") }
+    else if !direct && !export && p.document=="canvas" && document_kind(path)!="canvas" { path.push(".wbc") }
+    else if !direct && !export && p.document=="markdown" && !leaf(path).contains(".") { path.push(".md") }
+    let op=if export {"export"} else if direct {"save"} else {"save-as"}
+    if !Native.document(id,op,path) { reject(mut a,fetch("doc-error",id,0));return }
+    a.panes[id].io=op
+    a.panes[id].destination=move path
+    a.panes[id].after_save=intent.clone()
+    dismiss(mut a)
+}
+
+priv fn accept_document(mut a: App) needs { Native } {
+    let intent=a.closing.clone()
+    if a.mode=="unsaved" {
+        let cmd=a.choices[a.hot].cmd.clone()
+        dismiss(mut a)
+        if cmd=="save" { save_document(mut a,cmd,"",intent) }
+        if cmd=="discard" { let id=a.focus;finish_close(mut a,id,intent) }
+    } else {
+        let name=a.edit.text.clone()
+        let cmd=a.mode.clone()
+        if name=="" { notify(mut a,"Enter a name");return }
+        save_document(mut a,cmd,name,intent)
+    }
+}
+
+priv fn poll_documents(mut a: App) -> bool needs { Native } {
+    let busy=false
+    let completed=std.u64.MAX
+    let failed=false
+    for i in a.order {
+        if a.panes[i].document=="" { continue }
+        let state=Native.document_tick(i)
+        if state!=0 { a.dirty=true }
+        if state<0 || state==2 { completed=i;failed=state<0;break }
+        if Native.document(i,"busy","") { busy=true }
+    }
+    if completed==std.u64.MAX { return busy }
+    let id=completed
+    let op=std.mem.replace(mut a.panes[id].io,"")
+    let path=std.mem.replace(mut a.panes[id].destination,"")
+    let intent=std.mem.replace(mut a.panes[id].after_save,"")
+    if failed {
+        reject(mut a,fetch("doc-error",id,0))
+        if op=="load" { remove_document(mut a,id) }
+        return true
+    }
+    if op!="export" {
+        a.panes[id].saved_file=true
+        a.panes[id].filename=path.clone()
+        a.panes[id].path=parent(path)
+        a.panes[id].cwd=parent(path)
+    }
+    if op!="load" {
+        let dir=parent(path)
+        for p in mut a.panes {
+            if p.document=="" && p.path==dir { request(mut p,a.settings.hidden,true) }
+        }
+        if a.showing==path { let _=Native.send("refresh","") }
+        notify(mut a,if op=="export" {"Exported ${leaf(path)}"} else {"Saved ${leaf(path)}"})
+        if intent!="" && !Native.document(id,"dirty","") { finish_close(mut a,id,intent) }
+    }
+    true
+}
+
+test "document extension and export naming keep the base name intact" {
+    assert document_kind("Plan.MD")=="markdown"
+    assert document_kind("plan.WBC")=="canvas"
+    assert document_kind("plan.wbc.bak")==""
+    let p=Pane {id:0,cwd:"/",path:"/",filename:"/d/idea.one.wbc"}
+    assert save_name(p,true)=="idea.one.png"
+    assert save_name(p,false)=="idea.one.wbc"
+}

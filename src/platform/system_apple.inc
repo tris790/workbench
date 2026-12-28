@@ -3,9 +3,13 @@
 #include <CoreServices/CoreServices.h>
 #include <sys/mount.h>
 
-TrashResult native_trash(const char *path) {
-    OSStatus status = FSPathMoveObjectToTrashSync(path, NULL, 0);
-    if (status == noErr) return TRASH_DONE;
+TrashResult native_trash(const char *path, char **recycled) {
+    char *dest = NULL;
+    OSStatus status = FSPathMoveObjectToTrashSync(path, &dest, 0);
+    if (status == noErr) {
+        *recycled = dest;
+        return TRASH_DONE;
+    }
     SDL_SetError("Trash unavailable (%d)", (int)status);
     return TRASH_FAILED;
 }

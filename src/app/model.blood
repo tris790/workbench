@@ -11,8 +11,15 @@ priv struct Position {
 priv struct Pane {
     id: u64
     cwd: str
+    document: str = ""
+    filename: str = ""
+    saved_file: bool = false
+    io: str = ""
+    destination: str = ""
+    after_save: str = ""
     path: str
     query: Edit = Edit {}
+    query_history: EditHistory = EditHistory {}
     term: str = ""
     back: Vec<str> = []
     forward: Vec<str> = []
@@ -24,7 +31,6 @@ priv struct Pane {
     pending: bool = true
     desired: str = ""
     auto_pick: bool = true
-    boundary: bool = false
     enter_pending: bool = false
     following: str = ""
 }
@@ -46,6 +52,9 @@ priv struct App {
     settings: Settings = Settings {}
     panes: Vec<Pane> = []
     focus: u64 = 0
+    file_focus: u64 = 0
+    closing: str = ""
+    expanded: bool = false
     order: Vec<u64> = []
     tiles: Vec<Tile> = []
     root: u64 = 0
@@ -58,9 +67,11 @@ priv struct App {
     showing_version: str = ""
     mode: str = ""
     edit: Edit = Edit {}
+    edit_history: EditHistory = EditHistory {}
     composition: str = ""
     choices: Vec<Choice> = []
     place_count: u64 = 0
+    create_count: u64 = 0
     hot: u64 = 0
     top: u64 = 0
     wheel_rest: f64 = 0.0
@@ -123,6 +134,7 @@ priv fn current(p: Pane) -> str {
 }
 
 priv fn request(mut p: Pane, hidden: bool, refresh: bool) needs { Native } {
+    if p.document!="" || p.path=="" { return }
     Native.request(p.id, p.path, match_text(p.term), p.sort, p.desc, hidden, refresh)
     p.pending = true
 }
@@ -137,7 +149,7 @@ priv fn navigate(mut p: Pane, path: str, record: bool, hidden: bool) needs { Nat
     p.enter_pending = false
     p.following = ""
     p.auto_pick = true
-    p.boundary = false
+    p.query_history = EditHistory {}
     p.cwd = path.clone()
     p.path = path.clone()
     p.term = ""
@@ -147,7 +159,19 @@ priv fn navigate(mut p: Pane, path: str, record: bool, hidden: bool) needs { Nat
     request(mut p,hidden,false)
 }
 
+priv fn change_filter(mut p: Pane, move edit: Edit, home: str, hidden: bool, typed: bool) needs { Native } {
+    // A previously traversed component is still a directory if a deletion
+    // leaves the caret just before its slash. Keep the edit buffer literal.
+    edit.boundary = edit.text!="" && !edit.text.ends_with("/") && p.query.text.starts_with("${edit.text}/")
+    remember_edit(mut p.query_history,p.query,edit,Native.now(),typed)
+    filter(mut p,edit,home,hidden)
+}
+
 priv fn filter(mut p: Pane, edit: Edit, home: str, hidden: bool) needs { Native } {
+    if p.query.text==edit.text && p.query.boundary==edit.boundary {
+        p.query=edit.clone()
+        return
+    }
     if edit.text == "" {
         if p.query.text == "" { return }
         p.pos = std.mem.replace(mut p.saved, Position {})
@@ -160,11 +184,8 @@ priv fn filter(mut p: Pane, edit: Edit, home: str, hidden: bool) needs { Native 
         p.pos = Position {}
         Native.selection(p.id,0,0,0)
     }
-    // A previously traversed component is still a directory if a deletion
-    // leaves the caret just before its slash. Keep the edit buffer literal.
-    p.boundary = edit.text!="" && !edit.text.ends_with("/") && p.query.text.starts_with("${edit.text}/")
     p.query = edit.clone()
-    let input = if p.boundary { "${edit.text}/" } else { edit.text.clone() }
+    let input = if edit.boundary { "${edit.text}/" } else { edit.text.clone() }
     let (path,term) = search_scope(p.cwd, input, home)
     p.auto_pick = edit.text!="" || p.pos.name==""
     p.enter_pending = false
@@ -188,6 +209,7 @@ priv fn reveal(mut p: Pane, row: i32) needs { Native } {
 }
 
 priv fn pick(mut p: Pane, index: i32, extend: bool, toggle: bool, row: i32) needs { Native } {
+    if p.query.text=="" && row>0 { p.query_history=EditHistory {} }
     p.desired = ""
     p.auto_pick = false
     p.enter_pending = false

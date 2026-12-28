@@ -459,6 +459,10 @@ uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capa
 #endif
     else if (IS(key, "event"))
         v = event_text;
+    else if (IS(key, "doc-error") || IS(key, "doc-status"))
+        v = document_info(id, IS(key, "doc-error"));
+    else if (IS(key, "drop-path"))
+        v = drop_first();
     else if (IS(key, "selected"))
         v = selection_path(id, index);
     else if (IS(key, "archive")) {
@@ -473,6 +477,8 @@ uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capa
         v = preview_status();
     else if (IS(key, "progress"))
         v = task_message();
+    else if (IS(key, "restored"))
+        v = task_restored();
     else if (IS(key, "layout") && config_ready)
         v = initial_layout;
     else if (IS(key, "defaults") && config_ready)

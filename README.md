@@ -2,6 +2,8 @@
 
 Workbench is a keyboard-driven file manager that opens two folders side by side. Type to filter files, press **Space** to preview a selection, and drag files across panes to copy them. Each pane keeps its own history, filter and selection.
 
+Use the button beside a path or press **F1** to open a [canvas or Markdown note](docs/usage.md#canvas-and-markdown) alongside your files.
+
 See the [user guide](docs/usage.md) for shortcuts, file transfers and custom actions.
 
 ## Install

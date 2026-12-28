@@ -262,12 +262,16 @@ static void icon(const char *name, const char *file, float x, float y, bool acti
         return;
     }
     uint32_t c = 0x8fb9fa;
+    if (!strcmp(name, "Markdown"))
+        c = 0x93d7c5;
     if (*name == 'P')
         c = 0xff858a;
     if (*name == 'A')
         c = name[1] == 'u' ? 0xe28dcc : 0xefb877;
     if (*name == 'C' || *name == 'V')
         c = 0xb69bf5;
+    if (!strcmp(name, "Canvas"))
+        c = 0x9dd6ff;
     if (active)
         c = 0x21304a;
     color(c);
@@ -275,7 +279,7 @@ static void icon(const char *name, const char *file, float x, float y, bool acti
         SDL_RenderRect(renderer, &(SDL_FRect){x, y + 1, 16, 13});
         SDL_RenderLines(renderer, (SDL_FPoint[]){{x + 3, y + 4}, {x + 6, y + 7}, {x + 3, y + 10}}, 3);
         fill(x + 8, y + 10, 5, 1, c);
-    } else if (!strcmp(name, "Editor")) {
+    } else if (!strcmp(name, "Editor") || !strcmp(name, "Canvas")) {
         SDL_RenderLines(renderer,
                         (SDL_FPoint[]){{x + 1, y + 14},
                                        {x + 2, y + 10},
@@ -288,6 +292,12 @@ static void icon(const char *name, const char *file, float x, float y, bool acti
         fill(x + 8, y + 14, 7, 1, c);
     } else if (!strcmp(name, "Compress") || !strcmp(name, "Extract")) {
         archive_button(x, y, !strcmp(name, "Extract"));
+    } else if (!strcmp(name, "Markdown")) {
+        SDL_RenderRect(renderer, &(SDL_FRect){x, y + 2, 15, 11});
+        SDL_RenderLines(renderer, (SDL_FPoint[]){{x + 3, y + 9}, {x + 3, y + 5}, {x + 5, y + 7},
+                                                 {x + 7, y + 5}, {x + 7, y + 9}}, 5);
+        SDL_RenderLine(renderer, x + 10, y + 5, x + 10, y + 9);
+        SDL_RenderLines(renderer, (SDL_FPoint[]){{x + 9, y + 8}, {x + 10, y + 9}, {x + 11, y + 8}}, 3);
     } else if (!strcmp(name, "Code")) {
         SDL_RenderLines(renderer, (SDL_FPoint[]){{x + 4, y + 4}, {x + 1, y + 7}, {x + 4, y + 10}}, 3);
         SDL_RenderLines(renderer, (SDL_FPoint[]){{x + 10, y + 4}, {x + 13, y + 7}, {x + 10, y + 10}}, 3);
@@ -364,6 +374,14 @@ static bool navigation_icon(SLICE(name), float x, float y) {
             outline(x - 4, y - 4, 24, 23);
         outline(x + 1, y + 1, 13, 13);
         SDL_RenderLine(renderer, x + 5, y + 2, x + 5, y + 12);
+    } else if (IS(name, "Expand") || IS(name, "Restore")) {
+        int d = IS(name, "Expand") ? 1 : -1;
+        for (int i = -1; i <= 1; i += 2)
+            for (int j = -1; j <= 1; j += 2) {
+                float u = x + 7 + i * (4 + d * 2), v = y + 7 + j * (4 + d * 2);
+                SDL_RenderLine(renderer, u, v, u - i * d * 4, v);
+                SDL_RenderLine(renderer, u, v, u, v - j * d * 4);
+            }
     } else if (IS(name, "Home")) {
         stroke(x, y, (SDL_FPoint[]){{1, 6}, {7, 1}, {13, 6}, {13, 13}, {9, 13}, {9, 8},
                                     {5, 8}, {5, 13}, {1, 13}, {1, 6}}, 10);
@@ -496,6 +514,6 @@ void host_row(uint64_t id, int i, const Rect *b, int flags) {
     label(entry.label, n, name_x, text_y, r - name_x, REGULAR, active ? 0x151e32 : 0xd9ddef, marks, hits,
           active ? b : NULL);
 }
-void host_visual(const Rect *b) {
-    preview_draw((SDL_FRect){b->x, b->y, b->w, b->h});
+void host_visual(const Rect *b, const Input *mouse, bool scrubbing) {
+    preview_draw((SDL_FRect){b->x, b->y, b->w, b->h}, (SDL_FPoint){mouse->x, mouse->y}, scrubbing);
 }

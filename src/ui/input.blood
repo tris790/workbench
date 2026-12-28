@@ -2,7 +2,9 @@ namespace workbench
 
 priv fn dismiss(mut a: App) {
     a.mode=""
+    a.closing=""
     a.edit=Edit {}
+    a.edit_history=EditHistory {}
     a.composition=""
     a.choices.clear()
     a.top=0
@@ -65,6 +67,7 @@ priv fn scroll_choices(mut a: App, e: Input) needs { Native } {
 
 priv fn accept(mut a: App) needs { Native } {
     let mode=a.mode.clone()
+    if mode is "save-as" | "export" | "unsaved" { accept_document(mut a);return }
     let value=a.edit.text.clone()
     if (mode is "delete" | "rename" | "context") && (a.dialog_count!=Native.picks(a.focus) || a.dialog_name!=a.panes[a.focus].pos.name) {
         dismiss(mut a)
@@ -98,23 +101,27 @@ priv fn file_drag(a: App) -> bool {
 }
 
 priv fn type_in(mut a: App, s: str) needs { Native } {
-    if s=="" || s.contains("\0") || pane_drag(a) || file_drag(a) { return }
+    if s=="" || s.contains("\0") || pane_drag(a) || file_drag(a) || a.drag=="seek" { return }
     a.composition=""
     a.dirty=true
-    if a.mode=="" {
+    if a.mode=="" && a.panes[a.focus].document!="" {
+        if !a.preview_focus { let _=document_event(a.panes[a.focus],4,a.mouse,s) }
+    } else if a.mode=="" {
         if a.panes[a.focus].query.text=="" && s==" " { return }
         if a.panes[a.focus].enter_pending {
             if a.panes[a.focus].following.len()+s.len()<65536 { a.panes[a.focus].following.push(s) }
             return
         }
         let q=a.panes[a.focus].query.clone()
-        if a.panes[a.focus].boundary && q.caret==q.text.len() && q.caret==q.anchor && !s.starts_with("/") {
+        if q.boundary && q.caret==q.text.len() && q.caret==q.anchor && !s.starts_with("/") {
             replace_text(mut q,"/")
         }
         replace_text(mut q,s)
-        filter(mut a.panes[a.focus],q,a.home,a.settings.hidden)
-    } else if a.mode!="context" && !confirming(a.mode) {
+        change_filter(mut a.panes[a.focus],move q,a.home,a.settings.hidden,true)
+    } else if a.mode!="context" && a.mode!="unsaved" && !confirming(a.mode) {
+        let before=a.edit.clone()
         replace_text(mut a.edit,s)
+        remember_edit(mut a.edit_history,before,a.edit,Native.now(),true)
         if searchable(a.mode) { choices(mut a) }
     }
 }
@@ -123,7 +130,7 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
     a.dirty=true
     let id=a.focus
     let row=a.settings.row
-    if pane_drag(a) || file_drag(a) {
+    if pane_drag(a) || file_drag(a) || a.drag=="seek" {
         if key=="Escape" || key.ends_with("+Escape") { end_drag(mut a) }
         return
     }
@@ -131,9 +138,18 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
         if key=="Escape" { a.composition="" }
         return
     }
+    if a.mode=="" && a.panes[id].document!="" && !a.preview_focus {
+        if a.drag!="" {
+            if key!="Escape" { return }
+            end_drag(mut a)
+        }
+        document_key(mut a,key)
+        return
+    }
     if key=="Escape" {
         a.panes[id].enter_pending=false
         a.panes[id].following=""
+        if a.mode=="" { a.panes[id].query_history=EditHistory {} }
         if a.drag!="" { end_drag(mut a) }
         else if a.mode!="" { dismiss(mut a) }
         else if a.panes[id].query.text!="" { filter(mut a.panes[id],Edit {},a.home,a.settings.hidden) }
@@ -144,22 +160,44 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
     if a.mode!="" {
         if a.mode=="places" && (a.keys.get(key) ?? "")=="places" { dismiss(mut a);return }
         if key=="Enter" { accept(mut a);return }
+        if a.mode=="unsaved" {
+            if key is "Left" | "Right" | "Tab" | "Shift+Tab" { step_choice(mut a,key=="Left" || key=="Shift+Tab") }
+            return
+        }
         if a.mode=="context" || searchable(a.mode) {
             if key is "Up" | "Shift+Tab" | "Down" | "Tab" { step_choice(mut a,key=="Up" || key=="Shift+Tab");return }
             if a.mode=="context" { return }
         }
-        if !confirming(a.mode) && edit_key(mut a.edit,key) && searchable(a.mode) { choices(mut a) }
+        if confirming(a.mode) { return }
+        let cmd=a.keys.get(key) ?? ""
+        if cmd is "undo" | "redo" {
+            a.edit=recall_edit(mut a.edit_history,a.edit,cmd=="redo")
+        } else {
+            let before=a.edit.clone()
+            if !edit_key(mut a.edit,key) { return }
+            remember_edit(mut a.edit_history,before,a.edit,Native.now(),false)
+        }
+        if searchable(a.mode) { choices(mut a) }
         return
     }
     let shift=key.starts_with("Shift+")
     let k=key.replace("Shift+","")
     let searching=a.panes[id].query.text!=""
+    let cmd=a.keys.get(key) ?? ""
+    // An undone query hides the field. Keep its redo through modifier key
+    // presses, until a different command or a new selection takes focus.
+    if !searching && !(cmd is "" | "undo" | "redo") { a.panes[id].query_history=EditHistory {} }
     if a.preview && a.preview_focus && !searching {
-        if key=="Space" { action(mut a,"play");return }
+        if key=="Space" { let _=Native.preview("play",0.0,0,0);return }
         if key=="Left" || key=="Right" {
             let _=Native.preview("seek",if key=="Left" {-5.0} else {5.0},0,0)
             return
         }
+    }
+    if a.panes[id].document!="" {
+        if key=="Ctrl+Tab" || key=="Tab" { action(mut a,"next") }
+        else if key=="F1" || key=="Ctrl+Shift+P" { action(mut a,"palette") }
+        return
     }
     if k is "Down" | "Up" | "Home" | "End" | "PageDown" | "PageUp" {
         let total=Native.count(id)
@@ -176,8 +214,10 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
         if key=="Space" { return }
         let q=a.panes[id].query.clone()
         if edit_key(mut q,key) {
-            if q.text==a.panes[id].query.text { a.panes[id].query=move q }
-            else { filter(mut a.panes[id],q,a.home,a.settings.hidden) }
+            if q.text==a.panes[id].query.text {
+                a.panes[id].query=move q
+                a.panes[id].query_history.typing_until=0
+            } else { change_filter(mut a.panes[id],move q,a.home,a.settings.hidden,false) }
             return
         }
     }
@@ -186,7 +226,6 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
         if at>=0 { pick(mut a.panes[id],at,false,true,row) }
         return
     }
-    let cmd=a.keys.get(key) ?? ""
     if cmd!="" { action(mut a,cmd) }
 }
 
@@ -212,6 +251,9 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
     let y=e.y
     let shift=(e.mods&1)!=0
     a.mouse=e
+    if a.mode=="" && a.panes[a.focus].query.text=="" { a.panes[a.focus].query_history=EditHistory {} }
+    a.edit_history.typing_until=0
+    a.panes[a.focus].query_history.typing_until=0
     end_drag(mut a)
     a.dirty=true
     let move_pane=!right && (e.mods&4)!=0
@@ -219,11 +261,10 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
         !(a.mode=="places" && inside(a.popup,x,y)) {
         for id in a.order {
             let b=a.panes[id].box
-            if b.w>=28 && b.h>=BAR_HEIGHT && inside(places_button(b),x,y) {
+            if a.panes[id].document=="" && b.w>=28 && b.h>=BAR_HEIGHT && inside(places_button(b),x,y) {
                 let close=a.mode=="places" && a.focus==id
                 dismiss(mut a)
-                a.focus=id
-                a.preview_focus=false
+                focus_pane(mut a,id)
                 if !close { overlay(mut a,"places","") }
                 return
             }
@@ -242,7 +283,7 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
             for i in 0..a.choices.len() {
                 if inside(a.choices[i].box,x,y) { a.hot=i;accept(mut a);return }
             }
-            if !confirming(a.mode) && a.mode!="context" && (a.mode!="places" || a.edit.text!="") {
+            if !confirming(a.mode) && a.mode!="unsaved" && a.mode!="context" && (a.mode!="places" || a.edit.text!="") {
                 let field = overlay_field(a.popup,a.mode)
                 if inside(field,x,y) { edit_click(mut a.edit,field,x,shift) }
             }
@@ -268,12 +309,15 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
     }
     if a.preview && inside(a.preview_box,x,y) {
         if move_pane { a.drag_source=PREVIEW_ID;a.drag="pane";return }
+        let _=document_event(a.panes[a.focus],13,e,"")
         a.preview_focus=true
         if y<a.preview_box.y+BAR_HEIGHT { action(mut a,"preview off") }
-        else if get("status")=="image" {
-            if e.clicks==2 { action(mut a,"zoom fit") }
+        else if Native.preview("seek-hit",0.0,x,y)>0.0 {
+            if !right { a.drag="seek";Native.cursor(POINTER_CURSOR) }
+        } else if get("status")=="image" {
+            if e.clicks==2 { let _=Native.preview("zoom",0.0,x,y) }
             else { a.drag="pan" }
-        } else { action(mut a,"play") }
+        } else { let _=Native.preview("play",0.0,x,y) }
         return
     }
     a.preview_focus=false
@@ -281,9 +325,22 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
     for id in panes {
         let b=a.panes[id].box
         if !inside(b,x,y) { continue }
-        a.focus=id
+        focus_pane(mut a,id)
         a.drag_source=id
         if move_pane { a.drag="pane";return }
+        if a.panes[id].document!="" {
+            if y<b.y+BAR_HEIGHT {
+                let cmd=document_button(a.panes[id],e)
+                if right { overlay(mut a,"palette","") }
+                else if cmd!="" { action(mut a,cmd) }
+                else if e.clicks==2 { action(mut a,"maximize") }
+                else { a.drag="pane" }
+            } else {
+                if !right { a.drag="document" }
+                let _=document_event(a.panes[id],if right {9} else {7},e,"")
+            }
+            return
+        }
         if y<b.y+BAR_HEIGHT {
             if right { overlay(mut a,"palette","") }
             else { a.drag="path" }
@@ -332,13 +389,21 @@ priv fn hover(a: App, e: Input) -> Hover needs { Native } {
     if preview_sidebar(a) && (e.x-a.preview_box.x).abs()<=4 { return Hover {cursor:2} }
     if divider_at(a,e.x,e.y) is .Some(i) { return Hover {item:i.to_i32(),cursor:a.tiles[i].axis+1} }
     if a.preview && inside(a.preview_box,e.x,e.y) {
+        // Keep the time hint tracking the pointer even when playback is paused.
+        if Native.preview("seek-hit",0.0,e.x,e.y)>0.0 { return Hover {item:e.x,cursor:POINTER_CURSOR} }
         return Hover {cursor:if get("status")=="image" {5} else {POINTER_CURSOR}}
     }
     for id in a.order {
         let p=a.panes[id]
         if !inside(p.box,e.x,e.y) { continue }
         let hit=Hover {pane:id.to_i32()}
-        if inside(places_button(p.box),e.x,e.y) { hit.cursor=POINTER_CURSOR }
+        if p.document!="" {
+            if e.y<p.box.y+BAR_HEIGHT {
+                let cmd=document_button(p,e)
+                hit.cursor=if cmd=="" {5} else {POINTER_CURSOR}
+                hit.item=e.x
+            } else { hit.cursor=Native.document_cursor(id,document_area(p.box),e) }
+        } else if inside(places_button(p.box),e.x,e.y) { hit.cursor=POINTER_CURSOR }
         else if e.y<p.box.y+BAR_HEIGHT {
             if a.mode!="path" || id!=a.focus { hit.link=path_target(p,e.x) }
             hit.cursor=if hit.link.is_some() { POINTER_CURSOR } else { 1 }
@@ -363,6 +428,10 @@ priv fn file_target(a: App, e: Input) -> Option<u64> {
     if a.mode!="" || (a.preview && inside(a.preview_box,e.x,e.y)) { return .None }
     for id in a.order {
         if !inside(a.panes[id].box,e.x,e.y) { continue }
+        if a.panes[id].document!="" {
+            if inside(document_area(a.panes[id].box),e.x,e.y) { return .Some(id) }
+            return .None
+        }
         if a.drag!="incoming" && a.panes[id].path==a.panes[a.drag_source].path { return .None }
         return .Some(id)
     }
@@ -379,6 +448,7 @@ priv fn aim_files(mut a: App, e: Input) {
 
 priv fn drop_files(mut a: App, e: Input) needs { Native } {
     let .Some(to)=file_target(a,e) else { return }
+    if a.panes[to].document!="" { drop_image(mut a,to,e);return }
     let incoming=a.drag=="incoming"
     let source=if incoming { to } else { a.drag_source }
     if !Native.act(source,if incoming { "receive" } else { "transfer" },a.panes[to].path) {
@@ -419,6 +489,7 @@ priv fn update_dock(mut a: App, e: Input) needs { Native } {
 }
 
 priv fn motion(mut a: App,e: Input) needs { Native } {
+    if document_motion(mut a,e) { return }
     let x=e.x
     let y=e.y
     let id=a.focus
@@ -481,19 +552,23 @@ priv fn motion(mut a: App,e: Input) needs { Native } {
 
 priv fn wheel(mut a: App,e: Input) needs { Native } {
     a.dirty=true
-    if e.wheel==0.0 || pane_drag(a) || file_drag(a) || a.drag=="scroll" { return }
+    if e.wheel==0.0 || pane_drag(a) || file_drag(a) || (a.drag is "scroll" | "seek") { return }
     a.mouse=e
     if a.mode!="" {
         if a.mode=="context" || searchable(a.mode) { scroll_choices(mut a,e) }
         return
     }
     if a.preview && inside(a.preview_box,e.x,e.y) {
-        a.preview_focus=true
+        if a.panes[a.focus].document=="" { a.preview_focus=true }
         let _=Native.preview("wheel",e.wheel,e.x,e.y)
         return
     }
     for id in a.order {
         if inside(a.panes[id].box,e.x,e.y) {
+            if a.panes[id].document!="" {
+                let _=document_event(a.panes[id],10,e,"")
+                return
+            }
             let pixels=(std.num.clamp(e.wheel,-100.0,100.0)*a.settings.row.to_f64()*3.0).round().to_i32()
             let offset=std.num.clamp(a.panes[id].pos.target-pixels,0,limit(a.panes[id],a.settings.row))
             a.panes[id].pos.target=offset
@@ -508,15 +583,44 @@ priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
         layout(mut a)
         a.dirty=true
     }
-    else if kind==2 { a.running=false }
+    else if kind==2 {
+        end_drag(mut a)
+        dismiss(mut a)
+        let _=document_event(a.panes[a.focus],13,e,"")
+        request_close(mut a,true)
+    }
     else if kind==3 { key_down(mut a,get("event")) }
     else if kind==4 { type_in(mut a,get("event")) }
+    else if (kind==5 || kind==23) && a.mode=="" && a.panes[a.focus].document!="" && !a.preview_focus {
+        if document_event(a.panes[a.focus],kind,e,get("event")) { a.dirty=true }
+    }
     else if kind==5 { a.composition=get("event");a.dirty=true }
+    else if kind==20 && a.mode=="" && a.drag=="" && !(a.preview && inside(a.preview_box,e.x,e.y)) {
+        let found=std.u64.MAX
+        for i in a.order {
+            if a.panes[i].document=="canvas" && inside(document_area(a.panes[i].box),e.x,e.y) { found=i }
+        }
+        if found!=std.u64.MAX {
+            focus_pane(mut a,found)
+            a.drag_source=found
+            a.drag="document"
+            let _=document_event(a.panes[found],kind,e,"")
+        }
+    }
     else if kind==6 { motion(mut a,e) }
     else if kind==7 || kind==9 { mouse_down(mut a,e,kind==9) }
+    else if (kind==8 || kind==21) && a.drag=="document" {
+        a.mouse=e
+        let _=document_event(a.panes[a.drag_source],kind,e,"")
+        end_drag(mut a)
+        a.dirty=true
+    }
     else if kind==8 {
         a.mouse=e
-        if a.drag=="files" || (a.drag=="row" && past_threshold(a,e)) {
+        if a.drag=="seek" {
+            // Commit once on release. Pointer motion never restarts the decoder.
+            let _=Native.preview("seek-at",0.0,e.x,e.y)
+        } else if a.drag=="files" || (a.drag=="row" && past_threshold(a,e)) {
             drop_files(mut a,e)
         } else if a.drag=="row" && a.pressed_name!="" {
             let at=Native.index(a.drag_source,a.pressed_name)
@@ -542,7 +646,12 @@ priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
     } else if kind==12 {
         a.device_busy=false
         if searchable(a.mode) { refresh_choices(mut a) }
-    } else if kind==13 { end_drag(mut a);a.composition="";a.dirty=true }
+    } else if kind==13 {
+        let _=document_event(a.panes[a.focus],kind,e,"")
+        end_drag(mut a)
+        a.composition=""
+        a.dirty=true
+    }
     else if kind==14 || kind==17 {
         if a.drag!="incoming" { end_drag(mut a);a.drag="incoming" }
         aim_files(mut a,e)

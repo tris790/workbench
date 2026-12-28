@@ -111,6 +111,7 @@ priv fn thumb(p: Pane,row: i32) -> Rect needs { Native } {
 priv fn paint_pane(a: App,p: Pane,hit: Hover) needs { Native } {
     let b = p.box
     if b.w<20 || b.h<BAR_HEIGHT { return }
+    if p.document!="" { paint_document(a,p);return }
     let active = p.id==a.focus
     let row = a.settings.row
     paint_bar(a,p,hit)
@@ -280,11 +281,16 @@ priv fn paint(mut a: App) needs { Native } {
             text("$pct%",right-width,center,width,0x959eb8)
             right-=width+10
         }
-        text(a.panes[a.focus].pos.name,r.x+11,center,right-r.x-11,0xd7dcee)
+        text(a.panes[a.file_focus].pos.name,r.x+11,center,right-r.x-11,0xd7dcee)
         text("×",r.x+r.w-20,center,15,0xa8b1cb)
-        if a.panes[a.focus].path.starts_with("mtp:/") {
+        if a.panes[a.file_focus].path.starts_with("mtp:/") {
             text("Copy locally to preview",r.x+20,r.y+r.h/2,r.w-39,0x959eb8)
-        } else { Native.visual(rect(r.x+1,r.y+BAR_HEIGHT,r.w-1,r.h-BAR_HEIGHT)) }
+        } else {
+            let scrubbing=a.drag=="seek"
+            let hover=a.drag=="" && (a.mode is "" | "path")
+            let pointer=if hover || scrubbing { a.mouse } else { Input {x:-1,y:-1} }
+            Native.visual(rect(r.x+1,r.y+BAR_HEIGHT,r.w-1,r.h-BAR_HEIGHT),pointer,scrubbing)
+        }
         Native.clip(Rect {})
     }
     if a.drop!="" && panel_visible(a,a.to) {
@@ -305,7 +311,8 @@ priv fn paint(mut a: App) needs { Native } {
         Native.panel(rect(x,y,width,28))
         text(label,x+10,y+14,width-20,0xd7dcee)
     }
-    if a.mode=="places" { paint_places(mut a) }
+    if a.mode is "save-as" | "export" | "unsaved" { paint_document_dialog(mut a) }
+    else if a.mode=="places" { paint_places(mut a) }
     else if a.mode!="" && a.mode!="path" { paint_overlay(mut a) }
     let progress=Native.progress()
     if progress>=-1 {
@@ -324,7 +331,7 @@ priv fn paint(mut a: App) needs { Native } {
             let offset=(track-track/4)*(1000-(phase-1000).abs())/1000
             fill(x+13+offset,y+34,track/4,5,0x71b7ff)
         }
-        text("Ctrl+. to cancel",x+w-173,y+54,160,0xb1b8ce)
+        text("Ctrl+Shift+. to cancel",x+w-233,y+54,220,0xb1b8ce)
     } else if !a.working && a.notice!="" {
         let msg=a.notice.clone()
         let w=std.num.min(Native.width()-24,Native.measure(msg,0)+26)

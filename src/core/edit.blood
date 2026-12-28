@@ -4,6 +4,40 @@ priv struct Edit {
     text: str = ""
     caret: u64 = 0
     anchor: u64 = 0
+    boundary: bool = false
+}
+
+// Keep history separate so measuring, drawing and editing a field only need
+// its current buffer. A snapshot includes the selection and search scope.
+priv struct EditHistory {
+    undo: Vec<Edit> = []
+    redo: Vec<Edit> = []
+    typing_until: u64 = 0
+    end: u64 = 0
+}
+
+priv fn remember_edit(mut h: EditHistory, before: Edit, after: Edit, now: u64, typed: bool) {
+    if before.text==after.text && before.boundary==after.boundary { h.typing_until=0;return }
+    let letter=typed && after.caret>0 && after.text.prev_grapheme(after.caret)==cut_points(before).0
+    if !letter || before.anchor!=before.caret || before.caret!=h.end || h.typing_until==0 || now>h.typing_until {
+        if h.undo.len()>=64 { let _=h.undo.remove(0) ?? Edit {} }
+        h.undo.push(before.clone())
+    }
+    h.redo.clear()
+    h.end=after.caret
+    h.typing_until=if letter { now+750 } else { 0 }
+}
+
+priv fn recall_edit(mut h: EditHistory, current: Edit, redo: bool) -> Edit {
+    h.typing_until=0
+    if redo {
+        let previous=h.redo.pop() ?? return current.clone()
+        h.undo.push(current.clone())
+        return previous
+    }
+    let previous=h.undo.pop() ?? return current.clone()
+    h.redo.push(current.clone())
+    previous
 }
 
 priv fn editor(text: str, select: bool) -> Edit {
@@ -90,4 +124,19 @@ test "an edit that joins two emoji leaves the caret after the new grapheme" {
     e.anchor = walk(e.text,e.caret,false,false)
     replace_text(mut e,"")
     assert e.text == ".txt" && e.caret == 0
+}
+
+test "typing groups adjacent letters and restores the original selection" {
+    let h=EditHistory {}
+    let original=editor("old",true)
+    let first=editor("α",false)
+    let next=editor("αβ",false)
+    remember_edit(mut h,original,first,10,true)
+    remember_edit(mut h,first,next,100,true)
+    let back=recall_edit(mut h,next,false)
+    assert back.text=="old" && back.anchor==0 && back.caret==3
+    assert recall_edit(mut h,back,true).text=="αβ"
+    let _=recall_edit(mut h,next,false)
+    remember_edit(mut h,back,first,110,true)
+    assert h.redo.is_empty()
 }

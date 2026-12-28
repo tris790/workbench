@@ -14,10 +14,19 @@ float scale = 1;
 const char *startup_dir;
 char *event_text;
 bool scripting;
-static SDL_Cursor *cursors[6];
+static SDL_Cursor *cursors[8];
 static Uint64 started, first, useful, event_ts, samples[2048];
 static unsigned sample_count;
 static float mouse_scale = 1;
+static Input stroke_points[1024];
+static int point_count;
+
+int take_stroke_points(const Input **points) {
+    *points = stroke_points;
+    int n = point_count;
+    point_count = 0;
+    return n;
+}
 
 void center_window(int width, int height) {
     // Use the requested dimensions, since the resize can still be in flight.
@@ -51,11 +60,12 @@ static bool density(void) {
 }
 void host_cursor(int shape) {
     static int last = -1;
-    if (shape == last || shape < 0 || shape >= 6)
+    if (shape == last || shape < 0 || shape >= (int)SDL_arraysize(cursors))
         return;
     static const SDL_SystemCursor kinds[] = {SDL_SYSTEM_CURSOR_DEFAULT,   SDL_SYSTEM_CURSOR_TEXT,
                                              SDL_SYSTEM_CURSOR_EW_RESIZE, SDL_SYSTEM_CURSOR_NS_RESIZE,
-                                             SDL_SYSTEM_CURSOR_POINTER,   SDL_SYSTEM_CURSOR_MOVE};
+                                             SDL_SYSTEM_CURSOR_POINTER,   SDL_SYSTEM_CURSOR_MOVE,
+                                             SDL_SYSTEM_CURSOR_CROSSHAIR, SDL_SYSTEM_CURSOR_MOVE};
     if (!cursors[shape])
         cursors[shape] = SDL_CreateSystemCursor(kinds[shape]);
     SDL_SetCursor(cursors[shape]);
@@ -66,6 +76,7 @@ void host_ime(const Rect *b) {
     SDL_SetTextInputArea(window, &area, 0);
 }
 void mark_command(void) {
+    point_count = 0;
     event_ts = SDL_GetTicksNS();
 }
 void record_frame(bool rows) {
@@ -136,6 +147,15 @@ static void coalesce(SDL_Event *event) {
         n = SDL_PeepEvents(batch, count, SDL_GETEVENT, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_MOTION);
         if (n <= 0)
             break;
+        // Keep the curved path between frames for freehand input. All
+        // other interactions still process just the final position.
+        if (event->motion.state & SDL_BUTTON_LMASK) {
+            for (int i = 0; i < n; ++i) {
+                const SDL_MouseMotionEvent *m = i ? &batch[i - 1].motion : &event->motion;
+                stroke_points[point_count++] = (Input){.x = (int)(m->x * mouse_scale),
+                                                       .y = (int)(m->y * mouse_scale)};
+            }
+        }
         float dx = event->motion.xrel, dy = event->motion.yrel;
         for (int i = 0; i < n; i++) {
             dx += batch[i].motion.xrel;
@@ -151,6 +171,7 @@ static void coalesce(SDL_Event *event) {
 int host_poll(Input *out, int delay) {
     SDL_Event e;
     static bool redraw, completed;
+    point_count = 0;
     if (completed) {
         drop_reset();
         completed = false;
@@ -195,9 +216,15 @@ int host_poll(Input *out, int delay) {
         return 1;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         return 13;
+    case SDL_EVENT_CLIPBOARD_UPDATE:
+        clipboard_changed();
+        return 0;
+    case SDL_EVENT_KEY_UP:
+        return e.key.key == SDLK_SPACE ? event_string(23, "Space") : 0;
     case SDL_EVENT_KEY_DOWN: {
-        // Opening a confirmation and accepting it require separate presses.
-        if (e.key.repeat && (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER))
+        // Require a deliberate press for confirmations and each undo/redo.
+        if (e.key.repeat && (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER ||
+            ((e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && (e.key.key == SDLK_Z || e.key.key == SDLK_Y))))
             return 0;
         out->mods = modifiers(e.key.mod);
         char key[96];
@@ -228,6 +255,8 @@ int host_poll(Input *out, int delay) {
         out->x = (int)(e.button.x * mouse_scale);
         out->y = (int)(e.button.y * mouse_scale);
         out->clicks = e.button.clicks;
+        if (e.button.button == SDL_BUTTON_MIDDLE)
+            return e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 20 : 21;
         if (e.type == SDL_EVENT_MOUSE_BUTTON_UP)
             return e.button.button == SDL_BUTTON_LEFT ? 8 : 0;
         if (e.button.button == SDL_BUTTON_X1)
@@ -261,6 +290,10 @@ double host_preview(SLICE(op), double v, int x, int y) {
         preview_toggle_play();
     if (IS(op, "seek"))
         preview_seek(v);
+    if (IS(op, "seek-hit"))
+        return preview_seek_hit(x, y);
+    if (IS(op, "seek-at"))
+        preview_seek_at(x);
     if (IS(op, "zoom"))
         preview_zoom(v, x, y);
     if (IS(op, "pan"))
@@ -341,6 +374,7 @@ int main(int argc, char **argv) {
     drag_shutdown();
     drop_reset();
     services_stop();
+    documents_shutdown();
     listings_shutdown();
     if (graphics_ready)
         preview_shutdown();

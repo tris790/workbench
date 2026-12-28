@@ -5,6 +5,7 @@
 #include <string.h>
 #include "internal.h"
 #include "core/filetypes.h"
+#include "canvas/canvas.h"
 #include <archive.h>
 #include <archive_entry.h>
 #include <poppler.h>
@@ -266,6 +267,23 @@ static PreviewContent file_excerpt(SDL_IOStream *io, Uint64 size) {
     return content;
 }
 
+static PreviewContent board_preview(const PreviewRequest *request, SDL_IOStream *io, Uint64 size) {
+    if (size < 8 || size > (256u << 20))
+        return message(FAILED, "Invalid or oversized canvas");
+    Uint8 *bytes = SDL_malloc(size);
+    if (!bytes) return message(FAILED, "Cannot allocate canvas preview");
+    size_t n = 0;
+    while (n < size && !obsolete(request)) {
+        size_t count = SDL_ReadIO(io, bytes + n, SDL_min(size - n, 256 * 1024));
+        if (!count) break;
+        n += count;
+    }
+    SDL_Surface *bitmap = n == size && !obsolete(request) ? canvas_preview(bytes, size) : NULL;
+    SDL_free(bytes);
+    if (!bitmap) return message(FAILED, "No canvas preview");
+    return (PreviewContent){.kind = IMAGE, .bitmap = bitmap, .width = bitmap->w, .height = bitmap->h};
+}
+
 PreviewContent preview_decode(const PreviewRequest *request) {
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(request->path, &info)) return message(FAILED, "File unavailable");
@@ -296,6 +314,8 @@ PreviewContent preview_decode(const PreviewRequest *request) {
 #endif
     if (request->thumbnail)
         content = (PreviewContent){0};
+    else if (extension_in(ext, "wbc"))
+        content = board_preview(request, io, info.size);
     else if (extension_in(ext, WB_ARCHIVES))
         content = archive_listing(request, io, ext);
     else

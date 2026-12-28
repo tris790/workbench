@@ -3,6 +3,10 @@ namespace workbench
 @derive(std.Json)
 priv struct PaneInfo {
     path: str
+    document: str = ""
+    filename: str = ""
+    modified: bool = false
+    status: str = ""
     filter: str
     cursor: str
     selected: i32
@@ -17,6 +21,7 @@ priv struct PaneInfo {
 priv struct Snapshot {
     panes: Vec<PaneInfo> = []
     focus: u64
+    expanded: bool = false
     mode: str
     edit: str
     preview: str
@@ -41,7 +46,7 @@ priv struct RowInfo {
 
 priv fn snapshot(a: App) -> str needs { Native } {
     let s=Snapshot {
-        focus:where_is(a.order,a.focus)+1, mode:a.mode.clone(),edit:a.edit.text.clone(),
+        expanded:a.expanded,focus:where_is(a.order,a.focus)+1, mode:a.mode.clone(),edit:a.edit.text.clone(),
         preview:if a.preview {get("status")} else {"off"},
         zoom:(Native.preview("scale",0.0,0,0)*100.0).round().to_i32(),
         progress:Native.progress(), working:a.working, message:if a.working {get("progress")} else {a.notice.clone()},
@@ -55,6 +60,15 @@ priv fn snapshot(a: App) -> str needs { Native } {
     for id in a.order {
         let p=a.panes[id]
         let r=p.box
+        if p.document!="" {
+            s.panes.push(PaneInfo {
+                path:p.path.clone(),document:p.document.clone(),filename:p.filename.clone(),
+                modified:Native.document(id,"dirty",""),status:fetch("doc-status",id,0),
+                filter:"",cursor:"",selected:0,rows:0,offset:0,busy:Native.document(id,"busy",""),
+                error:fetch("doc-error",id,0),bounds:[r.x,r.y,r.w,r.h],
+            })
+            continue
+        }
         s.panes.push(PaneInfo {
             path:p.path.clone(),filter:p.query.text.clone(),cursor:p.pos.name.clone(),
             selected:Native.picks(id),rows:Native.count(id),offset:p.pos.offset,
@@ -88,9 +102,10 @@ priv fn automate(mut a: App, line: str) needs { Native } {
     if cmd is "key" | "text" | "scroll" | "wheel" | "click" | "motion" | "filter" | "select" {
         let _=Native.send("measure","")
     }
-    if cmd=="recover" { a.last_failure="" }
+    if cmd=="quit" { a.running=false }
+    else if cmd=="recover" { a.last_failure="" }
     else if cmd=="state" { output(snapshot(a)) }
-    else if cmd=="list" { output(entries(id,arg)) }
+    else if cmd=="list" { output(if a.panes[id].document=="" { entries(id,arg) } else { "[]" }) }
     else if cmd=="commands" {
         let list:Vec<str>=[]
         for c in a.commands { list.push(c.cmd.clone()) }
@@ -102,9 +117,15 @@ priv fn automate(mut a: App, line: str) needs { Native } {
         if arg=="" || arg=="idle" { a.waiting=true;a.deadline=now+60000 }
         else { a.wait_until=now+std.num.min(3600000,std.num.parse_u64(arg) ?? 0) }
     } else if cmd=="key" { key_down(mut a,arg) }
+    else if (cmd is "undo" | "redo") && a.mode!="" {
+        key_down(mut a,if cmd=="undo" {"Ctrl+Z"} else {"Ctrl+Shift+Z"})
+    }
     else if cmd=="text" { type_in(mut a,arg) }
     else if cmd=="confirm" {
         if confirming(a.mode) { accept(mut a) } else { reject(mut a,"No pending deletion") }
+    } else if cmd=="scroll" && a.panes[id].document!="" {
+        let b=document_area(a.panes[id].box)
+        wheel(mut a,Input {x:b.x+b.w/3,y:b.y+b.h/2,wheel:-(std.num.parse_f64(arg) ?? 0.0)/3.0})
     } else if cmd=="scroll" {
         let lines=std.num.clamp(std.num.parse_i64(arg) ?? 0,-10000000,10000000)
         let offset=std.num.clamp(a.panes[id].pos.target+lines.to_i32()*a.settings.row,0,limit(a.panes[id],a.settings.row))
@@ -137,6 +158,10 @@ priv fn automate(mut a: App, line: str) needs { Native } {
 priv fn idle(a: App) -> bool needs { Native } {
     if a.working || a.device_busy || get("opening-editor")!="" || Native.preview("busy",0.0,0,0)>0.0 { return false }
     for id in a.order {
+        if a.panes[id].document!="" {
+            if Native.document(id,"busy","") { return false }
+            continue
+        }
         if Native.busy(id) || a.panes[id].pending || a.panes[id].pos.offset!=a.panes[id].pos.target { return false }
     }
     true

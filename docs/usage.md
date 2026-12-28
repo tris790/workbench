@@ -7,28 +7,85 @@ Type a few letters to narrow the active pane. The first match is selected. For e
 | Action | Controls |
 | --- | --- |
 | Find commands and settings | F1, Ctrl+Shift+P or right-click the path |
+| Undo and redo | Ctrl+Z undoes. Ctrl+Shift+Z or Ctrl+Y redoes. On macOS use Command+Z and Command+Shift+Z |
 | Quick navigation | Click the button left of a pane's path or press Alt+P. Type to filter, then press Enter. Escape closes the popup |
 | Switch panes or browse devices | Tab, Shift+Tab, Alt+D |
 | Jump to a folder | Click its name in the path bar |
 | Edit path | Click a slash or empty space in the path bar, or press Ctrl+L. Enter navigates and Escape cancels |
 | Navigate | Backspace or Alt+Up, Alt+Left/Right, Alt+Home, F5 |
 | Select | Arrows, Home, End, Page Up/Down, Shift range, Ctrl-click, Ctrl+A |
-| Open | Enter or double-click. Files use their associated application |
+| Open | Enter or double-click. Boards and Markdown notes open in Workbench. Other files use their associated application |
 | Change layout | Alt+1 through Alt+4, Alt+R to split right, Alt+B to split below, Alt+W to close, Alt+S to swap |
 | Arrange | Alt-drag a file pane or the preview, or drag a path. Drop on another pane's center to swap or an edge to dock. Escape cancels |
 | Resize | Drag a divider to resize or double-click it to balance |
 | Preview | Space, or use the palette while filtering. Drag its divider to resize. Hiding the preview preserves its position |
 | Inspect an image | Wheel over the preview from 1% to 2000%, drag to pan, double-click to fit. Ctrl+1 gives actual size |
-| Play media | Click the preview or press Ctrl+Space. Left/Right seek when the preview has focus |
+| Play media | Click the preview or press Ctrl+Space. Hover over the progress bar to see the target time. Click to seek or drag and release to jump. Escape cancels a drag. Left/Right seek when the preview has focus |
 | File actions | Right-click or Shift+F10, F2 rename, Ctrl+Shift+N new folder, Ctrl+C/X/V copy, cut and paste, Ctrl+Shift+C copy path |
 | Context menu icons | Open a terminal, open a file or folder in the editor, or compress to ZIP. [WSL shortcuts](windows.md#optional-wsl-integration) use Windows Terminal and host VS Code. A single archive shows Decompress instead and extracts into a new `.extracted` folder beside it |
 | Remove | Delete uses trash when available. On Linux, it immediately deletes permanently if trash is unsupported. Shift+Delete requires confirmation for permanent removal |
-| Stop a job | Ctrl+. |
+| Toggle hidden files | Ctrl+. |
+| Stop a job | Ctrl+Shift+. |
 | Edit configuration | Ctrl+, |
 
 Right-click a folder and choose **Editor** to open it in your configured editor. Right-click empty space or list padding to open the pane’s current directory. The editor must support opening folders. If your older local `edit-file` action has `"targets": ["file"]`, remove that field to use the new defaults.
 
 The Terminal and Editor buttons use installed application icons when available. On Linux, Workbench checks a supported `TERMINAL` executable name and KDE’s terminal preference before looking for a terminal launcher. Generic icons cover missing artwork.
+
+## Undo and redo
+
+The shortcuts apply to the focused field, filter, canvas or Markdown note. Undo restores the previous text and selection. If undo hides the filter, redo brings it back. While editing a canvas label, undo and redo stay within the label. Press Enter to finish and make the whole label edit one step on the board.
+
+File panes share a history for this session. Press **Ctrl+Z** in a file list to reverse a creation, rename, move, paste or drag-copy. A batch counts as one step. The command palette also offers **Undo** and **Redo**. A new file operation clears file redo. Navigating between folders leaves file history intact.
+
+Undo only removes a created file or folder if it's still empty. Undoing a copy requires Trash. For copied folders, Workbench checks the contents against the original first. A conflicting name stops the operation so you can resolve the conflict and try again.
+
+On Linux and macOS, Workbench can also restore trashed items and reverse ZIP creation and extraction when it can track the item in Trash. Permanent deletion, emptying Trash, transfers to or from phones and untracked removals clear file history. Workbench keeps up to 64 batches within a memory limit. A batch too large to track also clears history.
+
+## Canvas and Markdown
+
+Click the button left of a folder path or press **Alt+P**. Choose **New canvas** or **New Markdown note**. Both commands are also available in **F1** or **Ctrl+Shift+P**. A new document starts in that folder. Open several at once to keep notes beside a board.
+
+Drag a title bar to dock or swap a document, or Alt-drag anywhere in it. **F11** or a double-click on the title toggles between a maximized document and the previous arrangement. Use Ctrl+Tab and Ctrl+Shift+Tab to move between panes while editing. Close a document with ×, Alt+W or Ctrl+W.
+
+**Ctrl+S** saves. The first save accepts a filename, a relative path or a full path. **Ctrl+Shift+S** saves a new copy. A dot beside the title marks changes. Workbench asks before discarding edits, checks for changes on disk and requires a new filename for Save As and exports. You can keep editing while a save runs. The file layout is restored on restart. Open saved documents again from the file list.
+
+### Drawing
+
+Drawing tools stay active after each stroke, shape or label. Press **V** to switch to selection.
+
+| Action | Controls |
+| --- | --- |
+| Draw | The pen is active by default. Press P for pen, R for rectangle, O for ellipse, L for line, A for arrow. Hold Shift to constrain geometry |
+| Connect shapes | Press A and approach a rectangle, ellipse, label or image. Drag between the blue points. A teal point means the arrow will snap there. Either end can be left free |
+| Reconnect | Press V and select the arrow. Drag either end to another point or into empty space to detach it. Moving the arrow alone by its shaft detaches both ends |
+| Label a shape | Select one rectangle or ellipse and type. The text stays centered and moves with the shape. Press Enter to finish or Shift+Enter to add a line |
+| Edit a label | Double-click with the selection or text tool to select the entire label for replacement. Press Enter on a selected shape to append instead. Ctrl+A selects all text while editing. Escape cancels the edit |
+| Change text color | Click a swatch while editing to recolor the entire label and keep typing. Shift-click a swatch to recolor text across selected objects while keeping their outlines and fills |
+| Standalone text | Press T with no shape selected, then click to type. Double-click existing text to select it all |
+| Change appearance | Use a swatch, cycle stroke width or click the fill button. F toggles fill when no single rectangle or ellipse is selected |
+| Select | Press V and drag from empty space. The blue rectangle highlights objects it crosses. Click for one object or press Ctrl+A for all |
+| Adjust selection | Shift or Ctrl while clicking toggles an object. Hold either when starting another rectangle to add objects. Escape cancels a drag or clears the selection |
+| Edit together | Drag any selected object to move the selection or its bottom-right handle to resize. Color, fill and stroke width apply to compatible objects. Delete removes the selection and Ctrl+D duplicates it |
+| Clear the canvas | Press Ctrl+A, then Delete. You can keep Ctrl held. Ctrl+Z restores everything in one step |
+| Navigate | Wheel over a point to zoom. Hold Space and drag, use the middle button or press H for the hand. Press 0 to fit or 1 for actual size |
+| Reuse | Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes |
+
+With one rectangle or ellipse selected, typing adds to its label. Press Escape to deselect it before using single-key tool shortcuts.
+
+Connected arrows follow shapes as you move or resize them. When copying or duplicating a diagram, include the shapes and arrows together to keep their connections. Deleting a shape leaves the arrow in place with that end free.
+
+Paste a clipboard image or copy one image file from a Workbench file pane and paste into the board. You can also drag an image onto the canvas. Boards use the **.wbc** format and store images and connections. Press Space with a board selected in the file list to preview it. Open it to continue editing.
+
+Use **Export PNG** or **Ctrl+Shift+E** to save the whole drawing on a dark background without the grid or controls. The export fits the longest content edge to 1,024–4,096 pixels and adds a 32-pixel margin. Vector strokes and labels redraw at the current scale, from 0.000001× to 1 billion×. Raster images retain their own resolution. Boards support up to 256 MiB, 100,000 objects, 16 megapixels per image and 64 megapixels of images in total.
+
+### Notes
+
+Open a `.md`, `.markdown` or `.mdown` file to edit it. Right-click a different text file and choose **Edit in Markdown editor**. Use **Open externally** on a Markdown file to use the system association.
+
+**Split** shows the source and live preview side by side or stacked in a narrow tile. Scrolling the source moves the preview with it. Scroll the preview independently to inspect another section. **Ctrl+E** cycles Edit, Split and Read. **Ctrl+Shift+V** toggles Read. Tab indents, Shift+Tab outdents, Ctrl+B and Ctrl+I format text, and Ctrl+K inserts a link.
+
+The preview handles common Markdown including headings, lists, quotes, emphasis, inline code and fenced code blocks. Give a fence a language name such as `python` for language-aware token coloring. Type `![Diagram](diagram.png)`, paste a copied Workbench image file or drop one into a note. Relative image links resolve from the saved note’s folder. Notes reference local images and do not download remote content. The UTF-8 editor preserves a leading BOM and existing CRLF line endings and supports up to 16 MiB or one million lines.
 
 ## Unicode text
 
@@ -100,7 +157,7 @@ Press **Ctrl+,** or choose **Open config.json in text editor** from the command 
 
 Set `layout` to 1–4 for the matching pane preset. Set `previewWidth` to 0 for automatic sizing or specify a width in pixels for the default sidebar. A docked preview uses its split size until you choose a layout preset. Sort by `name`, `size`, `date` or `kind`. These preferences apply on startup and when their values change, so unrelated edits preserve your pane arrangement.
 
-The order of `places` sets the order in every pane. Home, Downloads, Pictures and Documents use the system locations by default. Add your own name and path to pin a folder. Relative paths start at your home folder. Use `"places": []` for drives only.
+The order of `places` sets the order in every pane. Home, Downloads, Pictures and Documents use the system locations by default. Add your own name and path to pin a folder. Relative paths start at your home folder. Use `"places": []` to hide pinned folders.
 
 Edit `quickActions` to reorder, rename, replace or remove the default context menu icons. Removing the whole key restores the shipped list for older configurations. Use `"quickActions": []` to hide them all. The separate `actions` list still adds custom icons and command palette entries.
 

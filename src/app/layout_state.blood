@@ -22,21 +22,28 @@ priv struct SavedLayout {
     nodes: Vec<SavedTile> = []
 }
 
-priv fn save_tile(a: App, at: u64, ids: Vec<u64>, mut nodes: Vec<SavedTile>) {
+priv fn save_tile(a: App, at: u64, ids: Vec<u64>, mut nodes: Vec<SavedTile>) -> bool {
     let t=a.tiles[at]
     if t.axis==0 {
         if t.pane==PREVIEW_ID { nodes.push(SavedTile {kind:"preview",value:0}) }
-        else { nodes.push(SavedTile {kind:"pane",value:where_is(ids,t.pane)}) }
-        return
+        else if ids.contains(t.pane) { nodes.push(SavedTile {kind:"pane",value:where_is(ids,t.pane)}) }
+        else { return false }
+        return true
     }
-    save_tile(a,t.first,ids,mut nodes)
-    save_tile(a,t.second,ids,mut nodes)
-    nodes.push(SavedTile {kind:if t.axis==1 {"x"} else {"y"},value:t.ratio.to_u64()})
+    let left=save_tile(a,t.first,ids,mut nodes)
+    let right=save_tile(a,t.second,ids,mut nodes)
+    if left && right { nodes.push(SavedTile {kind:if t.axis==1 {"x"} else {"y"},value:t.ratio.to_u64()}) }
+    left || right
 }
 
 priv fn encode_layout(a: App) -> str {
     // Compact gaps left by closed panes without changing the swap order.
-    let ids=a.order.clone()
+    // Documents are session tiles. Collapse only their branches on restart.
+    let ids:Vec<u64>=[]
+    for i in a.order {
+        if a.panes[i].document=="" { ids.push(i) }
+    }
+    if ids.is_empty() { ids.push(a.focus) }
     ids.sort()
     let saved=SavedLayout {
         version:1,preset:a.settings.layout,defaultPreview:a.settings.preview,
@@ -44,7 +51,7 @@ priv fn encode_layout(a: App) -> str {
         windowWidth:a.window_width,windowHeight:a.window_height,
         focus:where_is(ids,a.focus),
     }
-    save_tile(a,a.root,ids,mut saved.nodes)
+    let _=save_tile(a,a.root,ids,mut saved.nodes)
     std.json.encode(saved)
 }
 
@@ -126,6 +133,7 @@ priv fn persist_layout(mut a: App,now: u64) needs { Native } {
 
 test "layout restores pane order, focus, split ratios and a hidden preview after closing panes" {
     let a=App {home:"/",windows:false,focus:4,order:[4,0],preview_docked:true,preview_width:340}
+    for i in 0..5 { a.panes.push(Pane {id:i,cwd:"/",path:"/"}) }
     a.tiles=[Tile {pane:4},Tile {axis:-1},Tile {pane:0},Tile {pane:PREVIEW_ID},
         Tile {axis:2,first:3,second:2,ratio:620}, Tile {axis:1,first:0,second:4,ratio:380}]
     a.root=5
@@ -163,4 +171,16 @@ test "reject incomplete or duplicate layout nodes without replacing the live tre
     state.preset=3
     assert decode_layout(mut a,std.json.encode(state))==0
     assert !a.preview && a.tiles.len()==1 && a.tiles[0].pane==0
+}
+
+test "session documents leave the split and ratio of file panes intact" {
+    let a=App {home:"/",windows:false,order:[0,2,1],focus:2,root:4}
+    a.panes=[Pane {id:0,cwd:"/",path:"/"},Pane {id:1,cwd:"/",path:"/"},
+        Pane {id:2,cwd:"/",path:"/",document:"canvas"}]
+    a.tiles=[Tile {pane:0},Tile {pane:2},Tile {pane:1},
+        Tile {axis:2,first:1,second:2,ratio:310},Tile {axis:1,first:0,second:3,ratio:420}]
+    let b=App {home:"/",windows:false}
+    assert decode_layout(mut b,encode_layout(a))==2
+    assert b.tiles.len()==3 && b.tiles[b.root].ratio==420
+    assert b.tiles[0].pane==0 && b.tiles[1].pane==1
 }

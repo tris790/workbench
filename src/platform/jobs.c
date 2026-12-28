@@ -33,10 +33,12 @@ void jobs_cancel(void) {
     SDL_SetAtomicInt(&stop, 1);
 }
 
-void jobs_shutdown(void) {
+static void join_worker(void) {
     jobs_cancel();
     if (worker) SDL_WaitThread(worker, NULL);
     worker = NULL;
+    SDL_free((void *)state.restored);
+    state.restored = NULL;
 }
 
 static bool stopped(void) {
@@ -69,7 +71,7 @@ static unsigned char data[2][CHUNK];
 #include "jobs_unix.inc"
 #endif
 
-typedef enum { COPY_TREE, VERIFY_REMOVE, ERASE, DISCARD } Pass;
+typedef enum { COPY_TREE, VERIFY_REMOVE, VERIFY_ONLY, ERASE, DISCARD } Pass;
 
 // Shared depth-first visitor. Never blindly remove a source tree after a copy. Each
 // source leaf is independently compared against its published counterpart,
@@ -88,7 +90,7 @@ static bool visit(Node from, Node to, Pass pass, unsigned depth) {
             return SDL_SetError("Directory changed during operation");
         }
         if (pass == DISCARD) prepare_cleanup(&source);
-        bool paired = pass == COPY_TREE || pass == VERIFY_REMOVE;
+        bool paired = pass == COPY_TREE || pass == VERIFY_REMOVE || pass == VERIFY_ONLY;
         if (pass == COPY_TREE) ok = make_dir(to, true);
         if (ok && paired) ok = open_dir(to, &target, false);
         if (ok) {
@@ -103,11 +105,11 @@ static bool visit(Node from, Node to, Pass pass, unsigned depth) {
         }
         if (ok && pass == COPY_TREE) ok = finish_dir(to, &meta, &source);
         close_dir(&source);
-    } else if (pass == COPY_TREE || pass == VERIFY_REMOVE) {
+    } else if (pass == COPY_TREE || pass == VERIFY_REMOVE || pass == VERIFY_ONLY) {
         if (meta.kind == OTHER) return SDL_SetError("Unsupported special file");
-        ok = transfer(from, to, &meta, pass == VERIFY_REMOVE);
+        ok = transfer(from, to, &meta, pass != COPY_TREE);
     }
-    if (ok && pass != COPY_TREE) {
+    if (ok && pass != COPY_TREE && pass != VERIFY_ONLY) {
         if (pass != DISCARD && stopped()) return false;
         ok = erase_node(from, &meta, pass == DISCARD);
     }
@@ -192,8 +194,14 @@ static bool report_bytes(uint64_t bytes) {
 
 #include "archives.inc"
 #include "empty_trash.inc"
+#include "history.inc"
 
-static bool run_item(Job *job, Directory *folder, const char *path) {
+void jobs_shutdown(void) {
+    join_worker();
+    clear_history();
+}
+
+static bool run_item(Job *job, Directory *folder, const char *path, char **recycled) {
     Node from = {NULL, path}, to = {NULL, job->destination};
     const char *leaf = filename(path);
     if (!*leaf || !strcmp(leaf, ".") || !strcmp(leaf, ".."))
@@ -206,6 +214,8 @@ static bool run_item(Job *job, Directory *folder, const char *path) {
         return true;
     }
     switch (job->op) {
+    case OP_UNDO:
+    case OP_REDO:
     case OP_EMPTY_TRASH:
     case OP_DECOMPRESS:
     case OP_COMPRESS:
@@ -214,7 +224,7 @@ static bool run_item(Job *job, Directory *folder, const char *path) {
     case OP_MOVE:
         return paste(from, folder, job->op == OP_MOVE);
     case OP_TRASH: {
-        TrashResult result = native_trash(path);
+        TrashResult result = native_trash(path, recycled);
         if (result == TRASH_FAILED) return false;
         if (result == TRASH_DONE) {
             state.files++;
@@ -243,7 +253,8 @@ static void free_job(Job *job) {
 }
 
 static const char *const verbs[] = {"Copying", "Moving", "Trashing", "Deleting", "Renaming",
-                                    "Creating", "Creating", "Compressing", "Decompressing", "Emptying Trash"};
+                                    "Creating", "Creating", "Compressing", "Decompressing", "Emptying Trash",
+                                    "Undoing", "Redoing"};
 
 static int SDLCALL process(void *payload) {
     Job *job = payload;
@@ -251,8 +262,16 @@ static int SDLCALL process(void *payload) {
     bool paste_job = job->op == OP_COPY || job->op == OP_MOVE;
     int failures = 0;
     bool local_target = paste_job && !remote(job->destination);
-    if (job->op == OP_EMPTY_TRASH || job->op == OP_COMPRESS || job->op == OP_DECOMPRESS) {
-        bool ok = job->op == OP_EMPTY_TRASH ? empty_trash() : archive_job(job);
+    bool replay = job->op == OP_UNDO || job->op == OP_REDO;
+    FileBatch *batch = g_new0(FileBatch, 1);
+    batch->op = job->op;
+    if (replay) {
+        if (!replay_batch(job->op == OP_REDO) && !state.cancelled) failures++;
+    } else if (job->op == OP_EMPTY_TRASH || job->op == OP_COMPRESS || job->op == OP_DECOMPRESS) {
+        g_autofree char *output = NULL;
+        bool ok = job->op == OP_EMPTY_TRASH ? empty_trash() : archive_job(job, &output);
+        if (ok && output) record_change(batch, output, output, &(Meta){0}, NULL);
+        else if (job->op == OP_EMPTY_TRASH && (ok || state.files)) batch->barrier = true;
         if (!ok && !state.cancelled) {
             SDL_strlcpy(state.error, SDL_GetError(), sizeof state.error);
             failures++;
@@ -270,25 +289,42 @@ static int SDLCALL process(void *payload) {
             }
             SDL_snprintf(state.message, sizeof(state.message), "%s %s", verbs[job->op], filename(path));
             if (i == 0) publish();
-            if (!run_item(job, &folder, path)) {
+            Meta before = {0};
+            bool track = !remote(path) && !remote(job->destination) &&
+                         (paste_job || job->op == OP_RENAME || job->op == OP_TRASH);
+            bool captured = !track || inspect((Node){NULL, path}, &before);
+            char *recycled = NULL;
+            if (!run_item(job, &folder, path, &recycled)) {
+                free(recycled);
                 if (state.cancelled) break;
                 size_t n = strlen(state.error);
                 SDL_snprintf(state.error + n, sizeof(state.error) - n, "%s%s: %s", n ? "\n" : "",
                              filename(path), SDL_GetError());
                 failures++;
-            } else if (!paste_job && job->op != OP_DELETE && job->op != OP_TRASH) {
-                state.files++;
+            } else {
+                if (!captured) batch->barrier = true;
+                record_change(batch, path, job->destination, &before, recycled);
+                if (!paste_job && job->op != OP_DELETE && job->op != OP_TRASH) state.files++;
             }
             state.completed++;
         }
         if (local_target) close_dir(&folder);
+    }
+    bool cleared = batch->barrier;
+    if (cleared) clear_history();
+    if (batch->barrier || !batch->items.length) free_batch(batch);
+    else {
+        g_queue_clear_full(&redo_jobs, free_batch);
+        push_batch(&undo_jobs, batch);
     }
     if (job->release) job->release(job->ctx);
     free_job(job);
     state.busy = false;
     if (failures)
         SDL_snprintf(state.message, sizeof(state.message), "%d failed", failures);
-    else
+    else if (cleared && !state.cancelled)
+        SDL_strlcpy(state.message, "Done · File history cleared", sizeof(state.message));
+    else if (!replay || state.cancelled)
         SDL_strlcpy(state.message, state.cancelled ? "Cancelled" : "Done", sizeof(state.message));
     publish();
     return 0;
@@ -297,14 +333,15 @@ static int SDLCALL process(void *payload) {
 static bool start(Operation op, const char **sources, int count, const char *destination, void *ctx,
                   const char *(*next)(void *), void (*release)(void *)) {
     if (jobs_progress().busy) return SDL_SetError("Another operation is running");
-    if (op < OP_COPY || op > OP_EMPTY_TRASH) return SDL_SetError("Invalid operation");
-    if (op != OP_EMPTY_TRASH && op != OP_DELETE && op != OP_TRASH && (!destination || !*destination))
+    if (op < OP_COPY || op > OP_REDO) return SDL_SetError("Invalid operation");
+    bool standalone = op == OP_EMPTY_TRASH || op == OP_UNDO || op == OP_REDO;
+    if (!standalone && op != OP_DELETE && op != OP_TRASH && (!destination || !*destination))
         return SDL_SetError("Missing destination");
     if (op == OP_MKDIR || op == OP_NEW_FILE) {
         sources = &destination;
         count = 1;
     }
-    if (op == OP_EMPTY_TRASH ? (sources || next || count) :
+    if (standalone ? (sources || next || count) :
         ((!sources && !next) || count < 1 || ((op == OP_RENAME || op == OP_DECOMPRESS) && count != 1)))
         return SDL_SetError("Invalid selection");
 
@@ -334,7 +371,7 @@ static bool start(Operation op, const char **sources, int count, const char *des
         memcpy(cursor, sources[i], n);
         cursor += n;
     }
-    jobs_shutdown();
+    join_worker();
     SDL_SetAtomicInt(&stop, 0);
     state = (Progress){.busy = true, .total = count};
     SDL_strlcpy(state.message, verbs[op], sizeof state.message);

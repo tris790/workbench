@@ -59,13 +59,15 @@ int view_index(const View *view, const char *name) {
     return -1;
 }
 
-enum { ARCHIVE, AUDIO, CODE, GENERIC, IMAGE, PDF, VIDEO };
+enum { ARCHIVE, AUDIO, CANVAS, CODE, GENERIC, IMAGE, MARKDOWN, PDF, VIDEO };
 
 static unsigned char kind_index(const char *name) {
     const char *dot = strrchr(name, '.');
     if (!dot || dot == name) return GENERIC;
     const char *ext = dot + 1;
     if (extension_in(ext, WB_IMAGES)) return IMAGE;
+    if (extension_in(ext, "wbc")) return CANVAS;
+    if (extension_in(ext, "md markdown mdown")) return MARKDOWN;
     if (extension_in(ext, WB_VIDEO)) return VIDEO;
     if (extension_in(ext, WB_AUDIO)) return AUDIO;
     if (extension_in(ext, WB_ARCHIVES)) return ARCHIVE;
@@ -75,7 +77,8 @@ static unsigned char kind_index(const char *name) {
 }
 
 const char *browser_kind(const char *name) {
-    static const char *const labels[] = {"Archive", "Audio", "Code", "File", "Image", "PDF", "Video"};
+    static const char *const labels[] = {"Archive", "Audio", "Canvas", "Code", "File", "Image",
+                                          "Markdown", "PDF", "Video"};
     return labels[kind_index(name)];
 }
 
