@@ -3,16 +3,111 @@
 #include <gio/gio.h>
 #include <gio/gdesktopappinfo.h>
 #include <gio/gunixmounts.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
+static char process_state(int pid) {
+    g_autofree char *path = g_strdup_printf("/proc/%d/stat", pid);
+    g_autofree char *line = NULL;
+    if (!g_file_get_contents(path, &line, NULL, NULL)) return 'X';
+    const char *name_end = strrchr(line, ')');
+    return name_end && name_end[1] ? name_end[2] : 'X';
+}
+
+// Stop a new app before looking for children, so that it cannot add more. The
+// signal is asynchronous. A fork in progress can still finish until it lands.
+static void pause_tree(int pid, GArray *pids) {
+    if (pids->len >= 256 || strchr("ZX", process_state(pid)) || kill(pid, SIGSTOP)) return;
+    g_array_append_val(pids, pid);
+    for (int i = 0; i < 100 && !strchr("TtZX", process_state(pid)); i++) g_usleep(100);
+    g_autofree char *tasks = g_strdup_printf("/proc/%d/task", pid);
+    g_autoptr(GDir) dir = g_dir_open(tasks, 0, NULL);
+    const char *task;
+    while (dir && (task = g_dir_read_name(dir))) {
+        g_autofree char *path = g_build_filename(tasks, task, "children", NULL);
+        g_autofree char *children = NULL;
+        if (!g_file_get_contents(path, &children, NULL, NULL)) continue;
+        char *next = children;
+        for (int child; (child = (int)strtol(next, &next, 10)) > 0;) pause_tree(child, pids);
+    }
+}
+
+// Systemd and desktop task managers account for apps by unit. A child stays
+// in Workbench's unit by default, so its memory and CPU, and those of anything
+// started from a terminal, would count as Workbench even after it exits. Give
+// each app its own scope. Without systemd the call fails and nothing changes.
+// The move takes around 10 ms. Pause the app meanwhile and include children it
+// already has, or the real program behind a wrapper script could stay behind.
+static void move_to_scope(const char *app_id, int pid) {
+    if (!app_id || pid <= 0) return;
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (!bus) return;
+    // GIO otherwise ends this process if the session bus goes away.
+    g_dbus_connection_set_exit_on_close(bus, FALSE);
+    // Naming follows app[-launcher]-ApplicationID-RANDOM.scope. Dashes separate
+    // the fields, so escape them and anything else systemd rejects in the ID.
+    g_autoptr(GString) unit = g_string_new("app-workbench2-");
+    for (const char *c = app_id; *c; c++) {
+        if (g_ascii_isalnum(*c) || *c == '_' || *c == '.') g_string_append_c(unit, *c);
+        else g_string_append_printf(unit, "\\x%02x", (unsigned char)*c);
+    }
+    g_string_append_printf(unit, "-%d.scope", pid);
+    g_autoptr(GArray) pids = g_array_new(FALSE, FALSE, sizeof(int));
+    pause_tree(pid, pids);
+    GVariantBuilder props;
+    g_variant_builder_init(&props, G_VARIANT_TYPE("a(sv)"));
+    g_variant_builder_add(&props, "(sv)", "PIDs",
+        g_variant_new_fixed_array(G_VARIANT_TYPE_UINT32, pids->data, pids->len, sizeof(int)));
+    g_variant_builder_add(&props, "(sv)", "Slice", g_variant_new_string("app.slice"));
+    g_variant_builder_add(&props, "(sv)", "CollectMode", g_variant_new_string("inactive-or-failed"));
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartTransientUnit",
+        g_variant_new("(ssa(sv)a(sa(sv)))", unit->str, "fail", &props, NULL),
+        G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 500, NULL, NULL);
+    // Resume children first, so that no parent notices a stopped child.
+    for (int i = (int)pids->len - 1, tries = 0; i >= 0; i--) {
+        int member = g_array_index(pids, int, i);
+        g_autofree char *status = g_strdup_printf("/proc/%d/cgroup", member);
+        for (; reply && tries < 250; tries++) {
+            g_autofree char *group = NULL;
+            if (!g_file_get_contents(status, &group, NULL, NULL) || strstr(group, unit->str)) break;
+            g_usleep(1000);
+        }
+        kill(member, SIGCONT);
+    }
+}
+
+static char *desktop_id(GAppInfo *app) {
+    const char *id = app ? g_app_info_get_id(app) : NULL;
+    if (!id) return NULL;
+    return g_strndup(id, strlen(id) - (g_str_has_suffix(id, ".desktop") ? strlen(".desktop") : 0));
+}
+
+static void app_launched(GAppLaunchContext *context, GAppInfo *app, GVariant *data, void *unused) {
+    (void)context;
+    (void)unused;
+    gint32 pid = 0;
+    // D-Bus activated apps have no PID here and already run in their own unit.
+    if (!data || !g_variant_lookup(data, "pid", "i", &pid)) return;
+    g_autofree char *id = desktop_id(app);
+    move_to_scope(id ? id : "app", pid);
+}
+
+static GAppLaunchContext *launch_context(void) {
+    GAppLaunchContext *context = g_app_launch_context_new();
+    g_signal_connect(context, "launched", G_CALLBACK(app_launched), NULL);
+    return context;
+}
+
 bool open_default(const char *path, char *error, int capacity) {
     g_autoptr(GFile) file = g_file_new_for_path(path);
     g_autofree char *uri = g_file_get_uri(file);
+    g_autoptr(GAppLaunchContext) context = launch_context();
     g_autoptr(GError) err = NULL;
-    bool ok = g_app_info_launch_default_for_uri(uri, NULL, &err);
+    bool ok = g_app_info_launch_default_for_uri(uri, context, &err);
     if (!ok) SDL_SetError("%s", err->message);
     return result(ok, error, capacity);
 }
@@ -46,8 +141,9 @@ bool open_text_editor(const char *path, char *error, int capacity) {
         return result(SDL_SetError("No text editor found. Set editor in config.json."), error, capacity);
     g_autoptr(GFile) file = g_file_new_for_path(path);
     GList files = {.data = file};
+    g_autoptr(GAppLaunchContext) context = launch_context();
     g_autoptr(GError) err = NULL;
-    bool ok = g_app_info_launch(app, &files, NULL, &err);
+    bool ok = g_app_info_launch(app, &files, context, &err);
     if (!ok) SDL_SetError("%s", err->message);
     return result(ok, error, capacity);
 }

@@ -64,6 +64,10 @@ Run `python3 scripts/test-audio.py` after building. It captures a 24 kHz mono WA
 
 On Linux, run `python3 scripts/test-unicode.py` after building. It needs Pillow and a filesystem that can store both composed and decomposed spellings of the same name. The test uses temporary files and SDL's dummy driver to check search, editing, clipboard text, preview rendering and ZIP contents. Scripts and JSON settings may start with a UTF-8 byte order mark.
 
+## App launch checks
+
+On Linux, run `bash scripts/test-launch.sh` after building. It needs `jq` and a systemd user session. It starts fake windowless apps as the terminal, a custom program and a default application, and checks that each app and its children leave Workbench's systemd unit.
+
 ## File drag checks
 
 Run `bash scripts/test-drag.sh` after building. It checks multi-selection, cancellation, list padding and clipboard preservation using temporary directories.

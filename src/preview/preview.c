@@ -70,10 +70,22 @@ bool preview_publish(const PreviewRequest *request, PreviewContent content) {
 
 static int SDLCALL load_preview(void *unused) {
     (void)unused;
+    bool trimmed = true;
     for (;;) {
         SDL_LockMutex(work.lock);
-        while (!work.stopping && !work.pending.path)
-            SDL_WaitCondition(work.changed, work.lock);
+        while (!work.stopping && !work.pending.path) {
+            if (trimmed) {
+                SDL_WaitCondition(work.changed, work.lock);
+            } else if (!SDL_WaitConditionTimeout(work.changed, work.lock, 1000)) {
+                // Decoders leave tens of megabytes in per-thread heaps. Give
+                // it back once browsing pauses, without slowing the next file.
+                SDL_UnlockMutex(work.lock);
+                release_free_memory();
+                SDL_LockMutex(work.lock);
+                trimmed = true;
+            }
+        }
+        trimmed = false;
         if (work.stopping) { SDL_UnlockMutex(work.lock); return 0; }
         PreviewRequest request = work.pending;
         work.pending = (PreviewRequest){0};

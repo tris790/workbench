@@ -9,6 +9,9 @@ typedef struct {
     bool read_only;
 } Device;
 
+// Return freed heap pages to the OS. Call on a worker after large allocations.
+void release_free_memory(void);
+
 // Call on background threads. An empty path means no mounted filesystem.
 int devices(Device *out, int max_count);
 bool launch(const char *executable, const char **args, int count, char *error, int capacity);

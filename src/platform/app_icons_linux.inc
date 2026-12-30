@@ -71,6 +71,12 @@ static GAppInfo *desktop_for(const char *exe) {
     return match;
 }
 
+static char *unit_app_id(const char *executable) {
+    g_autoptr(GAppInfo) app = desktop_for(executable);
+    char *id = desktop_id(app);
+    return id ? id : g_path_get_basename(executable);
+}
+
 static char *theme_file(const char *root, const char *theme, const char *name) {
     const char *sizes[] = {"32", "48", "24", "22", "16", "64", "128", "256", "512"};
     g_autofree char *dir = g_build_filename(root, theme, NULL);

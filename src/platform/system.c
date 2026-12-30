@@ -9,6 +9,9 @@
 #include <SDL3/SDL.h>
 #ifdef __linux__
 #include <glib.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +22,16 @@ static bool result(bool ok, char *error, int capacity) {
     return ok;
 }
 
+void release_free_memory(void) {
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
+
+#ifdef __linux__
+static char *unit_app_id(const char *executable);
+static void move_to_scope(const char *app_id, int pid);
+#endif
 #ifdef _WIN32
 static const char *windows_program(const char *name, char *path, size_t size);
 #endif
@@ -37,12 +50,20 @@ bool launch(const char *executable, const char **args, int count, char *error, i
     argv[0] = executable;
     for (int i = 0; i < count; ++i)
         argv[i + 1] = args[i];
+#ifdef __linux__
+    // Look this up first to keep the time between launch and move short.
+    g_autofree char *app_id = unit_app_id(executable);
+#endif
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_Process *p = NULL;
     if (props && SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv) &&
         SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true))
         p = SDL_CreateProcessWithProperties(props);
     bool ok = p != NULL;
+#ifdef __linux__
+    if (p) move_to_scope(app_id, (int)SDL_GetNumberProperty(SDL_GetProcessProperties(p),
+                                                            SDL_PROP_PROCESS_PID_NUMBER, 0));
+#endif
     if (p) SDL_DestroyProcess(p);
     SDL_DestroyProperties(props);
     free(argv);

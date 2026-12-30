@@ -12,7 +12,7 @@ The [architecture proposal](../assets/design/architecture.md) covers implementat
 - Discuss major architecture and stack choices with the user first. Iterate on the interactive mockup before committing to the native UI.
 - Minimize build and runtime dependencies. Avoid Qt 6. Keep search, rendering, previews, devices and file operations modular.
 - Implement basic features in process with Blood, OS APIs or directly linked libraries. Never launch a shell or command-line tool to provide them.
-- User-requested app launches are allowed. Pass paths as separate arguments to the executable without shell interpretation.
+- User-requested app launches are allowed. Pass paths as separate arguments to the executable without shell interpretation. On Linux move each launched app into its own systemd scope so task managers never count its usage as Workbench.
 - Favor Blood. Use C for native code. No C++, CMake or Wine. Build with Make, Clang and Blood. Verify on KDE Wayland.
 - Use SDL3 and SDL3_ttf for rendering and input. Keep reusable core, application logic, platform adapters, browsing, preview and UI separate.
 - Keep tests focused. Support live config reload and one script flag for controlling the same actions used by the UI.
