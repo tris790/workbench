@@ -651,6 +651,80 @@ static void basics(SDL_Surface *screen, const char *file) {
     round_trip(c);
     canvas_free(c);
 }
+static cairo_status_t read_bytes(void *io, unsigned char *out, unsigned n) {
+    return SDL_ReadIO(io, out, n) == n ? CAIRO_STATUS_SUCCESS : CAIRO_STATUS_READ_ERROR;
+}
+static bool shows(cairo_surface_t *image, Uint32 rgb) {
+    int w = cairo_image_surface_get_width(image), h = cairo_image_surface_get_height(image);
+    for (int y = 0; y < h; ++y) {
+        const Uint32 *row = (const Uint32 *)(cairo_image_surface_get_data(image) +
+                                             (size_t)y * cairo_image_surface_get_stride(image));
+        for (int x = 0; x < w; ++x)
+            if ((row[x] & 0xffffff) == rgb)
+                return true;
+    }
+    return false;
+}
+// Other apps receive only the selection as a picture. Canvases get objects.
+static void copy_as_image(void) {
+    Canvas *c = canvas_new();
+    Shape shapes[] = {
+        {.kind = BOX, .a = {0, 0}, .b = {200, 50}, .color = 0xff0000, .weight = 6},
+        {.kind = BOX, .a = {50, 10}, .b = {90, 40}, .color = 0x00ff00, .weight = 6},
+        {.kind = BOX, .a = {0, 80}, .b = {200, 100}, .color = 0x0000ff, .weight = 6},
+    };
+    assert(board_insert(c, shapes, 3));
+    key(c, "V");
+    board_pick(c, 0);
+    c->picks[c->picked++] = 2;
+    key(c, "Ctrl+X");
+    assert(c->count == 1);
+    // The offer outlives its board.
+    canvas_free(c);
+    size_t size;
+    void *png = SDL_GetClipboardData("image/png", &size);
+    assert(png);
+    SDL_IOStream *io = SDL_IOFromConstMem(png, size);
+    cairo_surface_t *image = cairo_image_surface_create_from_png_stream(read_bytes, io);
+    assert(!cairo_surface_status(image));
+    int w = cairo_image_surface_get_width(image), h = cairo_image_surface_get_height(image);
+    assert(w == 1088 && h > 500 && h < 600);
+    assert(shows(image, 0xff0000) && shows(image, 0x0000ff) && !shows(image, 0x00ff00));
+    cairo_surface_destroy(image);
+    SDL_CloseIO(io);
+    SDL_free(png);
+    c = canvas_new();
+    key(c, "Ctrl+V");
+    loaded(c);
+    assert(c->count == 2 && c->items[0].kind == BOX && c->items[1].color == 0x0000ff);
+    assert(SDL_ClearClipboardData());
+
+    // The largest picture must not stall the interface when it is requested.
+    key(c, "Ctrl+A");
+    key(c, "Delete");
+    for (int i = 0; i < 1000; ++i) {
+        double x = i % 40 * 100, y = i / 40 * 160;
+        assert(board_insert(c,
+                            &(Shape){.kind = i % 2 ? BOX : OVAL,
+                                     .a = {x, y},
+                                     .b = {x + 70, y + 110},
+                                     .color = 0x92bbed,
+                                     .filled = i % 3 == 0,
+                                     .weight = 2},
+                            1));
+    }
+    key(c, "Ctrl+A");
+    Uint64 start = SDL_GetTicksNS();
+    key(c, "Ctrl+C");
+    Uint64 copied = SDL_GetTicksNS();
+    png = SDL_GetClipboardData("image/png", &size);
+    assert(png);
+    printf("Copy 1,000 shapes: %.3f ms, then %.1f ms for a %zu KiB PNG\n", (copied - start) / 1e6,
+           (SDL_GetTicksNS() - copied) / 1e6, size / 1024);
+    SDL_free(png);
+    assert(SDL_ClearClipboardData());
+    canvas_free(c);
+}
 static void drawing_cost(void) {
     Canvas *c = canvas_new();
     for (int i = 0; i < 1000; ++i) {
@@ -698,6 +772,7 @@ int main(void) {
     double_click_text();
     selection_text_color();
     basics(screen, file);
+    copy_as_image();
     drawing_cost();
     assert(SDL_RemovePath(dir));
     SDL_DestroyRenderer(renderer);

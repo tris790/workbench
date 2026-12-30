@@ -444,14 +444,14 @@ static View content_view(const Canvas *c, int limit) {
                   {b.x + b.w * .5, b.y + b.h * .5}};
 }
 
-void *canvas_png(Canvas *c, size_t *size) {
+void *board_png(Canvas *c, int limit, size_t *size) {
     *size = 0;
     board_finish(c);
     if (!c->count) {
         SDL_SetError("Draw something before exporting");
         return NULL;
     }
-    View v = content_view(c, 4160);
+    View v = content_view(c, limit);
     cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, v.width, v.height);
     void *png = NULL;
     if (render(c, image, v, 1, true))
@@ -460,6 +460,9 @@ void *canvas_png(Canvas *c, size_t *size) {
         SDL_SetError("Could not render canvas");
     cairo_surface_destroy(image);
     return png;
+}
+void *canvas_png(Canvas *c, size_t *size) {
+    return board_png(c, 4160, size);
 }
 
 SDL_Surface *canvas_preview(const void *data, size_t size) {

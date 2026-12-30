@@ -517,6 +517,24 @@ Canvas *canvas_snapshot(Canvas *c) {
     return snap;
 }
 
+// Share the selected payloads, in drawing order, without any history or links.
+Canvas *board_selection(const Canvas *c) {
+    Canvas *copy = canvas_new();
+    if (!copy || !c->picked)
+        return copy;
+    copy->items = SDL_malloc(c->picked * sizeof(Shape));
+    if (!copy->items) {
+        canvas_free(copy);
+        return NULL;
+    }
+    for (int i = 0; i < c->picked; ++i) {
+        copy->items[i] = share(c->items[c->picks[i]]);
+        copy->items[i].from = copy->items[i].to = 0;
+    }
+    copy->capacity = copy->count = c->picked;
+    return copy;
+}
+
 void canvas_saved_snapshot(Canvas *c, Canvas *snapshot) {
     c->saved = snapshot->revision;
 }

@@ -175,7 +175,6 @@ priv fn choices(mut a: App) needs { Native } {
                 if target=="file" && !remote {
                     let type=document_kind(a.panes[p].pos.name)
                     if type=="markdown" { items.push(Choice {label:"Open externally",cmd:"external"}) }
-                    else if type=="" { items.push(Choice {label:"Edit in Markdown editor",cmd:"edit-document"}) }
                 }
                 if a.windows && target=="file" && !remote {
                     items.push(Choice {label:"Open with…",cmd:"open-with"})

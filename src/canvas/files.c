@@ -239,25 +239,38 @@ void *board_encode(cairo_surface_t *surface, size_t *size) {
 }
 
 // Clipboard content is self-contained so closing the source pane or undoing
-// a change cannot invalidate a recipient's pending request.
+// a change cannot invalidate a recipient's pending request. Canvases take the
+// editable objects. Other apps take a PNG, rendered only when first requested.
 static const char *object_mime = "application/x-workbench-canvas";
 typedef struct {
     void *object, *png;
     size_t bytes, png_bytes;
+    Canvas *selection;
 } Clipboard;
 static const void *SDLCALL offer(void *context, const char *type, size_t *size) {
     Clipboard *cb = context;
+    *size = 0;
     if (!type)
         return NULL;
     if (!strcmp(type, object_mime)) {
         *size = cb->bytes;
         return cb->object;
     }
+    // A lone image keeps its original pixels and transparency.
+    const Shape *s = cb->selection->items;
+    if (cb->selection->count == 1 && s->kind == PHOTO) {
+        *size = s->data->bytes;
+        return s->data->png;
+    }
+    // Requests run on the UI thread, so stay well below the export size.
+    if (!cb->png)
+        cb->png = board_png(cb->selection, 1664, &cb->png_bytes);
     *size = cb->png_bytes;
     return cb->png;
 }
 static void SDLCALL clear_clipboard(void *context) {
     Clipboard *cb = context;
+    canvas_free(cb->selection);
     SDL_free(cb->object);
     SDL_free(cb->png);
     SDL_free(cb);
@@ -270,18 +283,14 @@ bool board_copy(const Canvas *c) {
     for (int i = 0; i < c->picked; ++i)
         bytes += record_bytes(c->items + c->picks[i]);
     cb->object = serialize(c->items, c->picks, c->picked, bytes, &cb->bytes);
-    const Shape *s = c->items + c->picks[0];
-    if (c->picked == 1 && s->kind == PHOTO) {
-        cb->png_bytes = s->data->bytes;
-        cb->png = SDL_malloc(cb->png_bytes);
-        if (cb->png)
-            memcpy(cb->png, s->data->png, cb->png_bytes);
+    cb->selection = board_selection(c);
+    if (!cb->object || !cb->selection) {
+        clear_clipboard(cb);
+        return false;
     }
+    // SDL owns the content from here on, even if the platform rejects it.
     const char *types[] = {object_mime, "image/png"};
-    if (cb->object && SDL_SetClipboardData(offer, clear_clipboard, cb, types, cb->png ? 2 : 1))
-        return true;
-    clear_clipboard(cb);
-    return false;
+    return SDL_SetClipboardData(offer, clear_clipboard, cb, types, 2);
 }
 
 // Imports run serially on a worker per busy pane. Only decoded results cross

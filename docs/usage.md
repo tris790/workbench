@@ -69,7 +69,7 @@ Drawing tools stay active after each stroke, shape or label. Press **V** to swit
 | Edit together | Drag any selected object to move the selection or its bottom-right handle to resize. Color, fill and stroke width apply to compatible objects. Delete removes the selection and Ctrl+D duplicates it |
 | Clear the canvas | Press Ctrl+A, then Delete. You can keep Ctrl held. Ctrl+Z restores everything in one step |
 | Navigate | Wheel over a point to zoom. Hold Space and drag, use the middle button or press H for the hand. Press 0 to fit or 1 for actual size |
-| Reuse | Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes |
+| Reuse | Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes. A canvas receives editable objects. Browsers, chats and image editors receive a PNG of just the selection |
 
 With one rectangle or ellipse selected, typing adds to its label. Press Escape to deselect it before using single-key tool shortcuts.
 
@@ -81,7 +81,7 @@ Use **Export PNG** or **Ctrl+Shift+E** to save the whole drawing on a dark backg
 
 ### Notes
 
-Open a `.md`, `.markdown` or `.mdown` file to edit it. Right-click a different text file and choose **Edit in Markdown editor**. Use **Open externally** on a Markdown file to use the system association.
+Open a `.md`, `.markdown` or `.mdown` file to edit it. To edit a different text file, select it and run **Edit in Markdown editor** from the command palette. Use **Open externally** on a Markdown file to use the system association.
 
 **Split** shows the source and live preview side by side or stacked in a narrow tile. Scrolling the source moves the preview with it. Scroll the preview independently to inspect another section. **Ctrl+E** cycles Edit, Split and Read. **Ctrl+Shift+V** toggles Read. Tab indents, Shift+Tab outdents, Ctrl+B and Ctrl+I format text, and Ctrl+K inserts a link.
 
