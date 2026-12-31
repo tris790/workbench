@@ -121,6 +121,11 @@ priv fn restore_layout(mut a: App) needs { Native } {
         if started && i==0 { continue }
         restore_folder(mut a,i,folders[i])
     }
+    // The first panes opened before the settings arrived.
+    if a.settings.start!="" {
+        let path=new_pane_folder(a,a.home)
+        for i in std.num.max(1,folders.len())..a.panes.len() { restore_folder(mut a,i,path) }
+    }
     if count==0 { return }
     if started { a.focus=0 }
     layout(mut a)

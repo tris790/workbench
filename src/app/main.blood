@@ -83,7 +83,6 @@ pub fn run() -> i32 needs { Native } {
     let a=App { home,windows }
     register(mut a)
     let _=add_pane(mut a,start)
-    let _=add_pane(mut a,a.home.clone())
     if !Native.graphics() { return 1 }
     preset(mut a,a.settings.layout)
     // Wayland places the first frame. Give the settings worker a bounded

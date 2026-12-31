@@ -133,6 +133,7 @@ Press **Ctrl+,** or choose **Open config.json in text editor** from the command 
   "terminal": "",
   "terminalArguments": [],
   "layout": 2,
+  "start": "",
   "preview": false,
   "previewWidth": 0,
   "sortBy": "name",
@@ -193,6 +194,8 @@ An `executable` on a quick action overrides these settings for that action. On W
 ### Layout, places and actions
 
 Set `layout` to 1–4 for the matching pane preset. Set `previewWidth` to 0 for automatic sizing or specify a width in pixels for the default sidebar. A docked preview uses its split size until you choose a layout preset. Sort by `name`, `size`, `date` or `kind`. These preferences apply on startup and when their values change, so unrelated edits preserve your pane arrangement.
+
+Set `start` to the folder where new panes open, such as `"~/repo"`. It applies to panes added by a layout preset (Alt+1 through Alt+4) or a split. Relative paths start at your home folder, and an unavailable folder falls back to home. Leave it empty to open new panes in the folder of the focused pane. Panes restored at startup keep their last folder.
 
 The order of `places` sets the order in every pane. Home, Downloads, Pictures and Documents use the system locations by default. Add your own name and path to pin a folder. Relative paths start at your home folder. Use `"places": []` to hide pinned folders.
 

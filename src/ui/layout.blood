@@ -85,8 +85,21 @@ priv fn add_pane(mut a: App, path: str) -> u64 needs { Native } {
     id
 }
 
+// New panes open in the configured start folder, or beside the focused pane's folder.
+priv fn new_pane_folder(a: App, main: str) -> str {
+    if a.settings.start=="" { return main.clone() }
+    resolve(a.home,normalize(a.settings.start,a.windows),a.home,false)
+}
+
+// Reuse a parked pane as if it were new. Its old folder stays in the history.
+priv fn reopen_pane(mut a: App, id: u64, path: str) needs { Native } {
+    navigate(mut a.panes[id],path,a.panes[id].path!="",a.settings.hidden)
+    a.panes[id].desired=""
+    a.panes[id].restoring=a.settings.start!=""
+}
+
 priv fn preset(mut a: App, n: u64) needs { Native } {
-    let path = a.panes[a.focus].cwd.clone()
+    let path = new_pane_folder(a,a.panes[a.focus].cwd)
     while a.panes.len() < n { let _ = add_pane(mut a,path) }
     let list = a.order.clone()
     for i in 0..a.panes.len() {
@@ -112,7 +125,7 @@ priv fn preset(mut a: App, n: u64) needs { Native } {
     a.tiles.clear()
     for i in 0..n {
         let id=list[i]
-        if a.panes[id].path=="" { navigate(mut a.panes[id],path,false,a.settings.hidden) }
+        if id!=a.focus && a.panes[id].document=="" && !a.order.contains(id) { reopen_pane(mut a,id,path) }
         a.tiles.push(Tile {pane:id})
     }
     if n == 2 { a.tiles.push(Tile {axis: 1, first: 0, second: 1}) }
@@ -197,7 +210,7 @@ priv fn arrange(mut a: App, id: u64, to: u64, edge: str) needs { Native } {
 
 priv fn split_pane(mut a: App, edge: str) needs { Native } {
     let prior = a.focus
-    let next = a.panes[prior].cwd.clone()
+    let next = new_pane_folder(a,a.panes[prior].cwd)
     let id = a.panes.len()
     for i in 0..a.panes.len() {
         if !a.order.contains(i) { id = i; break }
@@ -205,7 +218,8 @@ priv fn split_pane(mut a: App, edge: str) needs { Native } {
     if id == a.panes.len() {
         if id >= 32 { notify(mut a,"32 panes open"); return }
         id = add_pane(mut a,next)
-    } else { navigate(mut a.panes[id],next,true,a.settings.hidden) }
+    }
+    reopen_pane(mut a,id,next)
     attach(mut a,id,prior,edge)
     focus_pane(mut a,id)
     layout(mut a)

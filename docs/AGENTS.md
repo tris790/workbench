@@ -43,7 +43,7 @@ The [architecture proposal](../assets/design/architecture.md) covers implementat
 
 ## Panes and navigation
 
-- Default to two side-by-side file panes. Restore the normal window size from the layout configuration and center it at startup where supported. Debounce resize saves and flush on exit. Restore each pane's folder, falling back to home when unavailable, and the last split tree, ratios, focused pane and preview placement and visibility across restarts. Support arbitrary horizontal and vertical splits, including three columns and a 2×2 grid.
+- Default to two side-by-side file panes. Restore the normal window size from the layout configuration and center it at startup where supported. Debounce resize saves and flush on exit. Restore each pane's folder, falling back to home when unavailable, and the last split tree, ratios, focused pane and preview placement and visibility across restarts. Support arbitrary horizontal and vertical splits, including three columns and a 2×2 grid. Open panes added by a preset or split in the configured `start` folder, or in the focused pane's folder when unset, even when reusing a parked pane.
 - Allow resizing, docking, swapping, balancing and closing panes. Keep each pane's directory, history, filter, selection and scroll position independent.
 - Drag a divider to resize or double-click to balance. Drag a path or Alt-drag anywhere in a file pane or the preview without changing the selection.
 - Lightly highlight the drop zone while dragging. Drop on another pane's center to swap or an edge to dock. Escape cancels.

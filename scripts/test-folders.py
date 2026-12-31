@@ -27,6 +27,23 @@ def main():
             assert not state["error"], state
             return [pane["path"] for pane in state["panes"]], state
 
+        # New and parked panes follow the focused pane, or the start folder when set.
+        assert launch(f"cd {one}", "layout 1", "layout 4")[0] == [str(one)] * 4
+        assert launch("layout 1", f"cd {two}", "layout 2")[0] == [str(two)] * 2
+        config = root / "config.json"
+        original = config.read_text(encoding="utf-8")
+        settings = json.loads(original)
+        for start, path in (("three", three), ("~/repo", two), ("missing", root)):
+            config.write_text(json.dumps({**settings, "start": start}), encoding="utf-8")
+            for lines in (("layout 2",), ("layout 3",), ("split right",)):
+                assert launch("layout 1", f"cd {one}", *lines)[0] == [str(one)] + [str(path)] * (
+                    2 if lines == ("layout 3",) else 1), (start, lines)
+        # The start folder also applies on the first launch, before a layout is saved.
+        config.write_text(json.dumps({**settings, "start": "three"}), encoding="utf-8")
+        Path(f"{config}.layout.json").unlink()
+        assert launch()[0][1:] == [str(three)]
+        config.write_text(original, encoding="utf-8")
+        launch("layout 2")
         # A filter only visits a folder. Quitting right away still saves.
         launch(f"cd {one}", "focus 2", f"cd {two}", "text sub/")
         paths, state = launch()
