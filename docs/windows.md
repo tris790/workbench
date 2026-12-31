@@ -70,7 +70,7 @@ $app.WaitForExit()
 
 ## Windows smoke test
 
-From the checkout, run `.\scripts\windows\test-host.ps1 -Exe .\Workbench\workbench.exe` against the extracted package. Add `-WslFolder '\\wsl.localhost\Ubuntu\tmp'` to exercise both filesystems. The test restricts the app's PATH to Windows directories, uses temporary settings and checks pane dragging, menus, external changes, selection and copy back. Also test an Explorer drop in each direction and launch each handler interactively. Native Windows and WSL behavior still need testing on real hardware.
+From the checkout, run `.\scripts\windows\test-host.ps1 -Exe .\Workbench\workbench.exe` against the extracted package. Add `-WslFolder '\\wsl.localhost\Ubuntu\tmp'` to exercise both filesystems. The test restricts the app's PATH to Windows directories, uses temporary settings and checks pane dragging, menus, external changes, selection and copy back. Also test an Explorer drop in each direction and launch each handler interactively. Copy a canvas selection and paste it into a browser, Paint and another canvas. Native Windows and WSL behavior still need testing on real hardware.
 
 ## Build locally
 

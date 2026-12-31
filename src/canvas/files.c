@@ -1,5 +1,6 @@
 #include "internal.h"
 #include "core/filetypes.h"
+#include "platform/clipboard.h"
 #include "preview/internal.h"
 #include <glib.h>
 #include <libavcodec/avcodec.h>
@@ -271,15 +272,7 @@ typedef struct {
     size_t bytes, png_bytes;
     Canvas *selection;
 } Clipboard;
-static const void *SDLCALL offer(void *context, const char *type, size_t *size) {
-    Clipboard *cb = context;
-    *size = 0;
-    if (!type)
-        return NULL;
-    if (!strcmp(type, object_mime)) {
-        *size = cb->bytes;
-        return cb->object;
-    }
+static const void *picture(Clipboard *cb, size_t *size) {
     // A lone image keeps its original pixels and transparency.
     const Shape *s = cb->selection->items;
     bool lone = cb->selection->count == 1 && s->kind == PHOTO;
@@ -292,6 +285,52 @@ static const void *SDLCALL offer(void *context, const char *type, size_t *size) 
         cb->png = board_png(cb->selection, 1664, lone, &cb->png_bytes);
     *size = cb->png_bytes;
     return cb->png;
+}
+#ifdef _WIN32
+// SDL offers PNG only under its registered name. Browsers and many other apps
+// see no image without a standard bitmap. SDL requests the PNG while it holds
+// the clipboard open, so adding the bitmap here belongs to the same copy.
+// Doing it later would look like another app's copy and discard the objects.
+static void add_bitmap(const void *png, size_t size) {
+    SDL_IOStream *io = png ? SDL_IOFromConstMem(png, size) : NULL;
+    if (!io)
+        return;
+    cairo_surface_t *image = cairo_image_surface_create_from_png_stream(read_png, io);
+    SDL_CloseIO(io);
+    if (!cairo_surface_status(image)) {
+        // Bitmaps have no dependable transparency, so blend it into white.
+        int w = cairo_image_surface_get_width(image), h = cairo_image_surface_get_height(image);
+        cairo_surface_t *flat = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+        cairo_t *cr = cairo_create(flat);
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        cairo_paint(cr);
+        cairo_set_source_surface(cr, image, 0, 0);
+        cairo_paint(cr);
+        bool ok = !cairo_status(cr);
+        cairo_destroy(cr);
+        cairo_surface_flush(flat);
+        if (ok)
+            clipboard_add_bitmap((const uint32_t *)cairo_image_surface_get_data(flat), w, h,
+                                 cairo_image_surface_get_stride(flat));
+        cairo_surface_destroy(flat);
+    }
+    cairo_surface_destroy(image);
+}
+#endif
+static const void *SDLCALL offer(void *context, const char *type, size_t *size) {
+    Clipboard *cb = context;
+    *size = 0;
+    if (!type)
+        return NULL;
+    if (!strcmp(type, object_mime)) {
+        *size = cb->bytes;
+        return cb->object;
+    }
+    const void *png = picture(cb, size);
+#ifdef _WIN32
+    add_bitmap(png, *size);
+#endif
+    return png;
 }
 static void SDLCALL clear_clipboard(void *context) {
     Clipboard *cb = context;
