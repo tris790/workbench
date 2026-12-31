@@ -40,7 +40,7 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | `places [SEARCH]` | Open quick navigation for the focused pane. Use `wait` to include drives, `state` to read choices and `key Enter` to open the highlighted result |
 | `config` | Open the active config file in a text editor. `state.config` reports its path. `wait` waits for the launch request to finish |
 | `key Ctrl+L`, `text VALUE`, `key Enter` | Drive the normal key and text handlers, including path and filter editing |
-| `click X Y`, `middle X Y`, `right X Y`, `down X Y [Alt]`, `motion X Y`, `up X Y`, `wheel X Y DELTA` | Use logical window coordinates. Press on a row, move over another pane and release to copy the selection. Follow with `wait`. Use `down X Y Alt` to drag the pane or preview itself |
+| `click X Y [COUNT]`, `middle X Y`, `right X Y`, `down X Y [Alt]`, `motion X Y`, `up X Y`, `wheel X Y DELTA` | Use logical window coordinates. Press on a row, move over another pane and release to copy the selection. Follow with `wait`. COUNT is the system's running click count, so a double-click is `click X Y` then `click X Y 2`. Use `down X Y Alt` to drag the pane or preview itself |
 | `capture PATH` | Save the current frame to a new PNG file. Existing files are protected |
 | `recover`, `quit` | Clear a reported failure or end the session |
 
@@ -70,7 +70,7 @@ On Linux, run `bash scripts/test-launch.sh` after building. It needs `jq` and a 
 
 ## Restart checks
 
-Run `python3 scripts/test-folders.py` after building. It restarts Workbench with a temporary config and checks that each pane reopens in its folder, including after a swap, a split and a deleted folder.
+Run `python3 scripts/test-folders.py` after building. It restarts Workbench with a temporary config and checks that each pane reopens in its folder, including after a swap, a split and a deleted folder. It also checks that only two clicks on the same entry open it.
 
 ## File drag checks
 

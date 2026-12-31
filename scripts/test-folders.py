@@ -58,6 +58,17 @@ def main():
         after, state = launch()
         assert after == [tmp if path == str(two) else path for path in before], after
         assert all(not pane["error"] for pane in state["panes"])
+        # Quick clicks on neighboring rows only select, even when the system counts a double-click.
+        for name in ("a", "b"):
+            (three / name).mkdir()
+        reset = ("layout 1", f"cd {three}", "wait")
+        box = launch(*reset)[1]["panes"][0]["bounds"]
+        x, y = box[0] + 100, box[1] + 28 + 25 + 14
+        for clicks, path in (([(0, 1), (0, 2)], "a"), ([(0, 1), (1, 2)], ""),
+                             ([(0, 1), (1, 2), (0, 3)], ""), ([(0, 1), (1, 2), (1, 3)], "b"),
+                             ([(0, 1), (0, 1)], "")):
+            lines = [f"click {x} {y + 28 * row} {count}" for row, count in clicks]
+            assert launch(*reset, *lines)[0] == [str(three / path)], clicks
     print("ok   pane folders across restarts")
 
 

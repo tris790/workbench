@@ -360,16 +360,22 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
         }
         let i=if inside(r,x,y) { (y-r.y+a.panes[id].pos.offset)/a.settings.row } else { -1 }
         let at=if i<Native.count(id) { i } else { -1 }
+        // The system counts nearby clicks together, even when they hit different rows.
+        let name=if at>=0 { fetch("name",id,at) } else { "" }
+        let hit=if at>=0 { "${id}/${a.panes[id].path}/${name}" } else { "" }
+        a.clicked_count=if e.clicks>1 && hit!="" && hit==a.clicked { a.clicked_count+1 } else { 1 }
+        a.clicked=hit
+        let double=a.clicked_count==2
         // Defer collapsing a group until release so any selected row can drag it.
-        let group=!right && e.clicks!=2 && e.mods==0 && at>=0 && Native.picks(id)>1 && Native.picked(id,at)
+        let group=!right && !double && e.mods==0 && at>=0 && Native.picks(id)>1 && Native.picked(id,at)
         if !group && (!right || at<0 || !Native.picked(id,at)) {
             pick(mut a.panes[id],at,shift&&!right,(e.mods&2)!=0&&!right,0)
         }
         if right { overlay(mut a,"context","") }
-        else if e.clicks==2 && at>=0 { action(mut a,"open") }
+        else if double { action(mut a,"open") }
         else if at>=0 && Native.picked(id,at) {
             a.drag="row"
-            if group { a.pressed_name=fetch("name",id,at) }
+            if group { a.pressed_name=name }
         }
         return
     }

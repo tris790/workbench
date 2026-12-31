@@ -87,6 +87,9 @@ priv struct App {
     drag: str = ""
     drag_source: u64 = 0
     pressed_name: str = ""
+    // The entry hit by the last press and how many presses in a row it got.
+    clicked: str = ""
+    clicked_count: i32 = 0
     handle: u64 = 0
     drop: str = ""
     to: u64 = 0

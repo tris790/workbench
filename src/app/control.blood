@@ -145,7 +145,8 @@ priv fn automate(mut a: App, line: str) needs { Native } {
         let (y,details)=split_command(rest)
         let xx=std.num.clamp(std.num.parse_i64(x) ?? 0,-100000,100000).to_i32()
         let yy=std.num.clamp(std.num.parse_i64(y) ?? 0,-100000,100000).to_i32()
-        let e=Input { x:xx,y:yy,dx:xx-a.mouse.x,dy:yy-a.mouse.y,clicks:1,
+        let count=if cmd is "click" | "down" { std.num.clamp(std.num.parse_i64(details) ?? 1,1,100).to_i32() } else { 1 }
+        let e=Input { x:xx,y:yy,dx:xx-a.mouse.x,dy:yy-a.mouse.y,clicks:count,
             mods:if details=="Alt" { 4 } else { 0 },wheel:std.num.parse_f64(details) ?? 0.0 }
         dispatch(mut a,match cmd { "motion"=>6,"up"=>8,"right"=>9,"wheel"=>10,"middle"=>20,_=>7 },e)
         if cmd=="click" { dispatch(mut a,8,e) }
