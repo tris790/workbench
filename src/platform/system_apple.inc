@@ -22,15 +22,18 @@ bool open_default(const char *path, char *error, int capacity) {
     return result(status == noErr || SDL_SetError("Cannot open file (%d)", (int)status), error, capacity);
 }
 
-bool open_terminal(const char *path, char *error, int capacity) {
-    return launch("/usr/bin/open", (const char *[]){"-a", "Terminal", path}, 3, error, capacity);
+bool open_terminal(const char *path, const char *program, const char **args, int count, bool custom,
+                   char *error, int capacity) {
+    if (custom) return launch_in(path, program, args, count, error, capacity);
+    const char *open[] = {"-a", *program ? program : "Terminal", path, "--args"};
+    return launch_with(NULL, "/usr/bin/open", open, count ? 4 : 3, args, count, error, capacity);
 }
 
-SDL_Surface *application_icon(bool terminal, const char *editor, char **file) {
+SDL_Surface *application_icon(bool terminal, const char *program, char **file) {
     (void)file;
     CFURLRef url = NULL;
-    if (!terminal && *editor) {
-        char *path = realpath(editor, NULL);
+    if (*program) {
+        char *path = realpath(program, NULL);
         if (!path) return NULL;
         char *end = strstr(path, ".app/");
         if (end) end[4] = 0;

@@ -33,5 +33,32 @@ check() { # recorded file, application ID in the unit name
 }
 check foot '[A-Za-z0-9_.\\]+'
 check tool tool
+# The terminal and editor settings, with extra arguments and with placeholders.
+cat > "$tmp/bin/record" <<'APP'
+#!/usr/bin/env bash
+{ printf '%s|' "${PWD}" "$@"; echo; } >> "$LAUNCH_TEST/args"
+APP
+chmod +x "$tmp/bin/record"
+ln -s record "$tmp/bin/kitty"
+run() { # config, action
+    jq -n "$1" > "$WORKBENCH_CONFIG"
+    printf 'cd %s\nwait\nselect note.txt\n%s\nwait\nwait 500\nquit\n' "$tmp/files" "$2" | "$app" --script - > "$tmp/out"
+}
+run '{terminal: "kitty", terminalArguments: ["--title", "a b"]}' terminal
+run '{terminal: "record", terminalArguments: ["-x"]}' terminal
+run '{terminal: "record", terminalArguments: ["--in={path}"]}' terminal
+run '{editor: "record", editorArguments: ["--new"]}' edit-file
+run '{editor: "record", editorArguments: ["{path}", "--wait"]}' edit-file
+run '{editor: "record", editorArguments: ["--new"]}' config
+files="$tmp/files" here=$PWD
+if diff - "$tmp/args" <<EXPECTED
+$files|--directory|$files|--title|a b|
+$files|-x|
+$files|--in=$files|
+$here|--new|$files/note.txt|
+$here|$files/note.txt|--wait|
+$here|--new|$WORKBENCH_CONFIG|
+EXPECTED
+then echo "ok   terminal and editor arguments"; else echo "FAIL terminal and editor arguments"; failed=1; fi
 check opener 'org\.example\.open\\x2der'
 exit "$failed"

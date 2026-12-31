@@ -60,6 +60,13 @@ def main():
                 assert max(struct.unpack(">II", original[16:24])) >= 1024
                 run("export diagram.png", error=True)
                 assert img.read_bytes() == original
+                assert original[25] == 2
+                s = run("recover", "key Ctrl+Shift+E")
+                assert s["choices"] == ["Export", "Transparent"] and s["choice"] == 0, s
+                s = run("text clear.png", "key Tab", "key Enter")
+                assert not s["mode"] and (files / "clear.png").read_bytes()[25] == 6, s
+                run("export-transparent scripted.png")
+                assert (files / "scripted.png").read_bytes() == (files / "clear.png").read_bytes()
                 s = run("recover", "focus 1", "select diagram.png", "copy", "focus 2", "key Ctrl+V")
                 assert focused(s)["modified"], s
                 before = board.stat().st_size
@@ -102,6 +109,33 @@ def main():
                 assert note.read_text() == "Changed elsewhere\n" and focused(s)["modified"]
                 s = run("recover", "close", "key Right", "key Enter")
                 assert len(s["panes"]) == 2 and all(p["document"] != "markdown" for p in s["panes"])
+                # Middle-clicking a title bar closes any pane and discards edits.
+                count = len(s["panes"])
+                s = run("canvas", "wait")
+                x, y, w, h = focused(s)["bounds"]
+                s = run("key R", f"down {x + w // 2} {y + h // 2}", f"up {x + w // 2 + 40} {y + h // 2 + 40}")
+                assert focused(s)["modified"] and len(s["panes"]) == count + 1, s
+                s = run(f"middle {x + w // 2} {y + h // 2}")
+                assert len(s["panes"]) == count + 1, s
+                s = run(f"middle {x + 60} {y + 12}")
+                assert len(s["panes"]) == count and s["mode"] == "", s
+                saved = note.read_text()
+                s = run("markdown Note.md", "wait", "key Ctrl+End", "text lost")
+                x, y, w, h = focused(s)["bounds"]
+                assert focused(s)["modified"] and len(s["panes"]) == count + 1, s
+                s = run(f"middle {x + 60} {y + 12}")
+                assert len(s["panes"]) == count and s["mode"] == "" and note.read_text() == saved, s
+                files_pane = next(i + 1 for i, p in enumerate(s["panes"]) if not p["document"])
+                s = run(f"focus {files_pane}", "split right", "wait")
+                kept = focused(s)["bounds"]
+                other = next(p["bounds"] for p in s["panes"] if not p["document"] and p["bounds"] != kept)
+                assert len(s["panes"]) == count + 1, s
+                s = run(f"middle {other[0] + 60} {other[1] + 12}")
+                assert len(s["panes"]) == count and not focused(s)["document"], s
+                s = run("preview on", "wait")
+                x, y, w, h = s["previewBounds"]
+                s = run(f"middle {x + 60} {y + 12}")
+                assert s["preview"] == "off" and len(s["panes"]) == count, s
                 s = run("markdown Note.md", "wait", "key Ctrl+End", "text café 👩‍💻", "close", "key Enter")
                 assert len(s["panes"]) == 2 and note.read_text() == "Changed elsewhere\ncafé 👩‍💻", s
                 browser = next(i + 1 for i, p in enumerate(s["panes"]) if not p["document"])
@@ -127,6 +161,56 @@ def main():
                     print("quit", file=proc.stdin, flush=True)
                     proc.wait(timeout=10)
             assert proc.returncode == 0
+        remembered_style(app, files, env)
+
+
+def remembered_style(app, files, env):
+    """New canvases start with the style chosen last, also after a restart."""
+    layout = Path(env["WORKBENCH_CONFIG"] + ".layout.json")
+
+    def launch(*lines):
+        script = "\n".join(["layout 1", f"cd {files}", "wait", *lines, "wait", "state", "quit"])
+        out = subprocess.run([app, "--script", "-"], env=env, input=script + "\n", timeout=20,
+                             capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        state = json.loads(out.splitlines()[-1])
+        assert not state["error"], state
+        return state["panes"][state["focus"] - 1]
+
+    def board(name):
+        data = (files / name).read_bytes()
+        count, _, color, weight = struct.unpack_from("<IIId", data, 4)
+        assert count == 1, data
+        return color, weight, data
+
+    pane = launch("canvas")
+    assert not pane["modified"]
+    x, y, w, h = pane["bounds"]
+    assert w > 450
+    # Thirteen 30px buttons with an 8px gap before the styles, 28px below the
+    # title bar's top. Menus open centered under their button in 26px cells.
+    left = x + (w - 13 * 30 - 8) // 2 + 8
+
+    def choose(column, cells, cell):
+        button = left + 30 * column + 15
+        return [f"click {button} {y + 28 + 18}",
+                f"click {button - cells * 13 + cell * 26 + 13} {y + 28 + 36 + 18}"]
+
+    stroke = [f"down {x + 100} {y + 200}", f"motion {x + 140} {y + 240}", f"up {x + 180} {y + 200}"]
+    launch("canvas", *stroke, "save-as default.wbc")
+    color, weight, data = board("default.wbc")
+    assert (color, weight) == (0xE9EDF9, 5)
+    launch("canvas", *choose(8, 4, 3), *choose(11, 9, 1), *choose(12, 10, 4))
+    assert json.loads(layout.read_text())["canvas"] == "4 #8BB4FF #9BDA91", layout.read_text()
+    pane = launch("canvas")
+    assert not pane["modified"]
+    launch("canvas", *stroke, "save-as styled.wbc")
+    color, weight, data = board("styled.wbc")
+    assert (color, weight, data[-4:]) == (0x8BB4FF, 10, struct.pack("<I", 0xFF9BDA91))
+    # An opened board keeps its own background.
+    before = (files / "default.wbc").read_bytes()
+    launch("canvas default.wbc", "wait", "save-as copy.wbc")
+    assert (files / "copy.wbc").read_bytes() == before
+    print("ok   canvas style across restarts")
 
 
 if __name__ == "__main__":

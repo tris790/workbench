@@ -32,7 +32,7 @@ priv fn document_kind(name: str) -> str {
 priv fn document_command(cmd: str, kind: str) -> bool {
     (cmd is "canvas" | "markdown" | "save" | "save-as" | "undo" | "redo" | "palette" | "config" | "quit" | "cancel" |
         "next" | "previous" | "focus" | "layout" | "split" | "swap" | "dock" | "close" | "balance" | "preview" | "maximize") ||
-        (cmd=="export" && kind=="canvas")
+        ((cmd is "export" | "export-transparent") && kind=="canvas")
 }
 
 priv fn open_document(mut a: App, kind: str, file: str) needs { Native } {
@@ -74,7 +74,7 @@ priv fn open_document(mut a: App, kind: str, file: str) needs { Native } {
         }
         p.io="load"
         p.destination=path.clone()
-    }
+    } else { let _=Native.document(id,"backdrop","") }
     if a.expanded { a.expanded=false;layout(mut a) }
     if id==a.panes.len() { a.panes.push(move p) }
     else {
@@ -121,15 +121,22 @@ priv fn remove_document(mut a: App, id: u64) needs { Native } {
     layout(mut a)
 }
 
+priv fn document_idle(mut a: App, id: u64) -> bool needs { Native } {
+    if a.panes[id].io=="" && !(a.panes[id].document=="canvas" && Native.document(id,"busy","")) { return true }
+    notify(mut a,"Wait for the document operation to finish")
+    false
+}
+
+// Closes at once without offering to save.
+priv fn discard_document(mut a: App, id: u64) needs { Native } {
+    if document_idle(mut a,id) { remove_document(mut a,id) }
+}
+
 priv fn request_close(mut a: App, quitting: bool) needs { Native } {
     let prompt=std.u64.MAX
     for i in a.order {
-        let p=a.panes[i]
-        if p.document=="" || (!quitting && i!=a.focus) { continue }
-        if p.io!="" || (p.document=="canvas" && Native.document(i,"busy","")) {
-            notify(mut a,"Wait for the document operation to finish")
-            return
-        }
+        if a.panes[i].document=="" || (!quitting && i!=a.focus) { continue }
+        if !document_idle(mut a,i) { return }
         if Native.document(i,"dirty","") { prompt=i;break }
     }
     if prompt!=std.u64.MAX {
@@ -156,14 +163,17 @@ priv fn save_name(p: Pane, export: bool) -> str {
 
 priv fn save_document(mut a: App, cmd: str, value: str, intent: str) needs { Native } {
     let id=a.focus
-    let export=cmd=="export"
+    let export=cmd is "export" | "export-transparent"
     let p=a.panes[id]
     if p.io!="" { notify(mut a,"Document operation in progress");return }
     let direct=cmd=="save" && p.saved_file && value==""
     if !direct && value=="" {
         let name=save_name(p,export)
         overlay(mut a,if export {"export"} else {"save-as"},name)
-        a.choices=[Choice {label:if export {"Export"} else {"Save"},cmd:cmd.clone()}]
+        if export {
+            a.choices=[Choice {label:"Export",cmd:"export"},Choice {label:"Transparent",cmd:"export-transparent"}]
+            if cmd=="export-transparent" { a.hot=1 }
+        } else { a.choices=[Choice {label:"Save",cmd:cmd.clone()}] }
         // A new document can infer its extension. When copying an existing
         // text file, preserve its suffix while the user edits the stem.
         if p.saved_file && !export { a.edit.caret=name.rfind(".") ?? name.len() }
@@ -179,7 +189,7 @@ priv fn save_document(mut a: App, cmd: str, value: str, intent: str) needs { Nat
     if export && !std.text.ascii_lower_str(path).ends_with(".png") { path.push(".png") }
     else if !direct && !export && p.document=="canvas" && document_kind(path)!="canvas" { path.push(".wbc") }
     else if !direct && !export && p.document=="markdown" && !leaf(path).contains(".") { path.push(".md") }
-    let op=if export {"export"} else if direct {"save"} else {"save-as"}
+    let op=if export {cmd.clone()} else if direct {"save"} else {"save-as"}
     if !Native.document(id,op,path) { reject(mut a,fetch("doc-error",id,0));return }
     a.panes[id].io=op
     a.panes[id].destination=move path
@@ -196,7 +206,7 @@ priv fn accept_document(mut a: App) needs { Native } {
         if cmd=="discard" { let id=a.focus;finish_close(mut a,id,intent) }
     } else {
         let name=a.edit.text.clone()
-        let cmd=a.mode.clone()
+        let cmd=a.choices[a.hot].cmd.clone()
         if name=="" { notify(mut a,"Enter a name");return }
         save_document(mut a,cmd,name,intent)
     }
@@ -209,7 +219,8 @@ priv fn poll_documents(mut a: App) -> bool needs { Native } {
     for i in a.order {
         if a.panes[i].document=="" { continue }
         let state=Native.document_tick(i)
-        if state!=0 { a.dirty=true }
+        // Keep polling briskly while a menu animates.
+        if state!=0 { a.dirty=true;busy=true }
         if state<0 || state==2 { completed=i;failed=state<0;break }
         if Native.document(i,"busy","") { busy=true }
     }
@@ -223,7 +234,8 @@ priv fn poll_documents(mut a: App) -> bool needs { Native } {
         if op=="load" { remove_document(mut a,id) }
         return true
     }
-    if op!="export" {
+    let export=op is "export" | "export-transparent"
+    if !export {
         a.panes[id].saved_file=true
         a.panes[id].filename=path.clone()
         a.panes[id].path=parent(path)
@@ -235,7 +247,7 @@ priv fn poll_documents(mut a: App) -> bool needs { Native } {
             if p.document=="" && p.path==dir { request(mut p,a.settings.hidden,true) }
         }
         if a.showing==path { let _=Native.send("refresh","") }
-        notify(mut a,if op=="export" {"Exported ${leaf(path)}"} else {"Saved ${leaf(path)}"})
+        notify(mut a,if export {"Exported ${leaf(path)}"} else {"Saved ${leaf(path)}"})
         if intent!="" && !Native.document(id,"dirty","") { finish_close(mut a,id,intent) }
     }
     true

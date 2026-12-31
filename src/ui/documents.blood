@@ -45,7 +45,7 @@ priv fn paint_document(a: App, p: Pane) needs { Native } {
     }
     Native.icon(if p.document=="canvas" {"Canvas"} else {"Markdown"},"",rect(b.x+10,b.y+6,15,15))
     let name=if changed {"• ${leaf(p.filename)}"} else {leaf(p.filename)}
-    let status=match p.io { "load"=>"Opening…","export"=>"Exporting…","save" | "save-as"=>"Saving…",
+    let status=match p.io { "load"=>"Opening…","export" | "export-transparent"=>"Exporting…","save" | "save-as"=>"Saving…",
         _=>fetch("doc-status",p.id,0) }
     let w=Native.measure(status,0)
     if status!="" && right-b.x>=w+112 && (p.io!="" || right-b.x>Native.measure(name,1)+w+60) {
@@ -86,14 +86,20 @@ priv fn paint_document_dialog(mut a: App) needs { Native } {
     }
     let label=if a.mode=="export" { "Export PNG" } else { "Save as" }
     Native.text(label,x+14,y+19,w-26,1,0xb2cfff)
-    let r=rect(x+w-102,y+72,90,28)
-    a.choices[0].box=r
-    Native.fill(r,if inside(r,a.mouse.x,a.mouse.y) {0x49669a} else {0x384e74})
-    let button=a.choices[0].label
-    Native.text(button,r.x+(r.w-Native.measure(button,1))/2,y+86,r.w,1,0xe1e9fd)
+    let right=x+w-12
+    for i in 0..a.choices.len() {
+        let button=a.choices[i].label
+        let r=rect(right-if i==0 {90} else {130},y+72,if i==0 {90} else {130},28)
+        a.choices[i].box=r
+        // Enter runs the highlighted choice.
+        let hot=i==a.hot
+        Native.fill(r,if hot && inside(r,a.mouse.x,a.mouse.y) {0x49669a} else if hot {0x384e74} else {0x2e344d})
+        Native.text(button,r.x+(r.w-Native.measure(button,1))/2,y+86,r.w,1,0xe1e9fd)
+        right=r.x-4
+    }
     fill(x+11,y+35,w-22,33,0x1e2030)
     paint_edit(a.edit,overlay_field(a.popup,a.mode),a.composition,"Name or full path")
-    text(p.path,x+14,y+86,w-126,0x9caac6)
+    text(p.path,x+14,y+86,std.num.max(0,right-x-20),0x9caac6)
 }
 
 priv fn document_key(mut a: App, key: str) needs { Native } {

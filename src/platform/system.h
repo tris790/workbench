@@ -21,8 +21,12 @@ bool wsl_executable(char *out, int capacity);
 #endif
 bool open_default(const char *path, char *error, int capacity);
 // Worker returns either an owned surface or an SDL-allocated path for the image decoder.
-struct SDL_Surface *application_icon(bool terminal, const char *editor, char **file);
-bool open_terminal(const char *path, char *error, int capacity);
+// An empty program selects the default terminal or editor.
+struct SDL_Surface *application_icon(bool terminal, const char *program, char **file);
+// An empty program selects the default terminal. Extra arguments join the built-in
+// ones that open the folder, unless custom arguments replace them.
+bool open_terminal(const char *path, const char *program, const char **args, int count, bool custom,
+                   char *error, int capacity);
 bool open_text_editor(const char *path, char *error, int capacity);
 
 typedef bool (*MtpEmit)(void *ctx, const char *name, bool directory, uint64_t size, int64_t modified);

@@ -1,5 +1,4 @@
 #include "internal.h"
-#include "core/filetypes.h"
 
 static void clear(Layout *l) {
     if (!l->text)
@@ -29,64 +28,23 @@ static void emit(Layout *l, const char *text, int n, Uint8 style) {
     memset(l->styles->data + l->text->len - n, style, n);
 }
 
-// Small, local lexer shared by the code fence in the editor and the preview.
-static void highlight(Layout *l, int language) {
-    const char *s = l->text->str;
-    int n = (int)l->text->len;
-    for (int i = 0; i < n;) {
-        int start = i;
-        char c = s[i++];
-        Uint8 color = BODY;
-        if ((language == HASH_COMMENTS && c == '#') ||
-            (language == DASH_COMMENTS && c == '-' && s[i] == '-') ||
-            (language == DEFAULT_LANG && c == '/' && s[i] == '/')) {
-            color = COMMENT;
-            i = n;
-        } else if (language == DEFAULT_LANG && c == '/' && s[i] == '*') {
-            color = COMMENT;
-            const char *end = strstr(s + i + 1, "*/");
-            i = end ? (int)(end - s) + 2 : n;
-        } else if (c == '"' || c == '\'' || c == '`') {
-            color = STRING;
-            while (i < n) {
-                if (s[i++] == c)
-                    break;
-                if (s[i - 1] == '\\' && i < n)
-                    ++i;
-            }
-            if (s[i] == ':')
-                color = CALL;
-        } else if (g_ascii_isdigit(c)) {
-            color = NUMBER;
-            while (g_ascii_isalnum(s[i]) || s[i] == '.' || s[i] == '_')
-                ++i;
-        } else if (g_ascii_isalpha(c) || c == '_') {
-            while (g_ascii_isalnum(s[i]) || s[i] == '_')
-                ++i;
-            char word[24];
-            int len = i - start;
-            if (len < (int)sizeof(word)) {
-                memcpy(word, s + start, len);
-                word[len] = 0;
-                if (extension_in(word, "true false none null nil undefined self this"))
-                    color = NUMBER;
-                else if (extension_in(
-                             word,
-                             "let const var if else elif then end do for while in of match "
-                             "switch case break continue return def function fn func class enum struct type "
-                             "interface async await yield import export from as pub priv static void int str "
-                             "float string bool char mut new try catch throw except finally with pass not "
-                             "and "
-                             "or package use impl mod public private go select where insert into values join "
-                             "by order group limit create table update set delete"))
-                    color = KEYWORD;
-            }
-            if (color == BODY && s[i] == '(')
-                color = CALL;
+// Rendered code expands tabs. The source keeps them as single cells so that
+// hit tests still map to file offsets.
+static void code_text(Layout *l, const char *s, int n) {
+    int column = 0;
+    for (int i = 0; i < n; ++i) {
+        if (s[i] == '\t') {
+            int spaces = 4 - column % 4;
+            g_string_append_len(l->text, "    ", spaces);
+            column += spaces;
+        } else {
+            g_string_append_c(l->text, g_ascii_iscntrl(s[i]) ? ' ' : s[i]);
+            column += (s[i] & 0xc0) != 0x80;
         }
-        if (color)
-            memset(l->styles->data + start, color, i - start);
     }
+    g_byte_array_set_size(l->styles, l->text->len);
+    if (l->text->len)
+        memset(l->styles->data, BODY, l->text->len);
 }
 
 static const char *link_end(const char *begin, const char *limit) {
@@ -163,7 +121,7 @@ static void format(Markdown *m, Layout *l, GPtrArray *paths, bool preview) {
     int n = end_of(m, index) - line->start;
     if (line->block != PLAIN) {
         if (preview) {
-            l->inset = 12;
+            l->inset = m->code ? 0 : 12;
             if (line->block == OPEN) {
                 while (n && (*p == ' ' || *p == '`' || *p == '~'))
                     ++p, --n;
@@ -174,14 +132,27 @@ static void format(Markdown *m, Layout *l, GPtrArray *paths, bool preview) {
             } else if (line->block == CLOSE)
                 return;
         }
-        emit(l, p, n, line->block == CODE ? BODY : MARKER);
-        if (line->block == CODE)
-            highlight(l, line->language);
+        if (line->block == CODE) {
+            if (preview)
+                code_text(l, p, n);
+            else
+                emit(l, p, n, BODY);
+            syntax_line(line->language, line->enter, l->text->str, l->text->len, l->styles->data);
+        } else
+            emit(l, p, n, MARKER);
         return;
     }
 
     Uint8 style = BODY;
-    int prefix = 0;
+    int prefix = 0, lead = 0;
+    while (preview && lead < n && p[lead] == ' ')
+        lead++;
+    if (lead && n - lead >= 2 && strchr("-*+", p[lead]) && p[lead + 1] == ' ') {
+        // Keep the indentation of nested lists.
+        emit(l, p, lead, BODY);
+        p += lead;
+        n -= lead;
+    }
     if (n > 1 && *p == '#') {
         int depth = 0;
         while (depth < n && p[depth] == '#')

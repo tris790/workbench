@@ -108,7 +108,7 @@ priv fn thumb(p: Pane,row: i32) -> Rect needs { Native } {
     rect(r.x+r.w+5,r.y+y,4,length)
 }
 
-priv fn paint_pane(a: App,p: Pane,hit: Hover) needs { Native } {
+priv fn paint_pane(a: App,p: Pane,hit: Hover,mut tip: Rect) needs { Native } {
     let b = p.box
     if b.w<20 || b.h<BAR_HEIGHT { return }
     if p.document!="" { paint_document(a,p);return }
@@ -130,7 +130,8 @@ priv fn paint_pane(a: App,p: Pane,hit: Hover) needs { Native } {
         while i < upto {
             let r = rect(area.x,area.y+i*row-p.pos.offset,area.w,row)
             let hover = a.mode=="" && a.drag!="dock" && !file_drag(a) && inside(r,a.mouse.x,a.mouse.y)
-            Native.row(p.id,i,r,if hover { flags+2 } else { flags })
+            let cut = Native.row(p.id,i,r,if hover { flags+2 } else { flags })
+            if cut && hover && a.tip && a.drag=="" && hit.pane==p.id.to_i32() && hit.item==i { tip=r }
             i+=1
         }
         let err = fetch("error",p.id,0)
@@ -155,6 +156,51 @@ priv fn paint_pane(a: App,p: Pane,hit: Hover) needs { Native } {
         Native.icon("Search","",rect(b.x+9,center-7,15,15))
         if active && a.mode=="" { paint_edit(p.query,field,a.composition,"") }
         else { text(p.query.text,field.x,center,field.w,0xd9ddef) }
+    }
+}
+
+// Split between graphemes, since long filenames often have no spaces.
+priv fn wrap(s: str, width: i32, measure: (view str) -> i32) -> Vec<str> {
+    let lines: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    let used: i32 = 0
+    while i<s.len() {
+        let next = s.next_grapheme(i)
+        let w = measure(s[i..next])
+        if used+w>width && i>start {
+            lines.push(s[start..i].clone())
+            start=i
+            used=0
+        }
+        used+=w
+        i=next
+    }
+    lines.push(s[start..s.len()].clone())
+    lines
+}
+
+test "long names wrap without losing text or splitting graphemes" {
+    let name = "abc👩🏽‍💻défg"
+    let lines = wrap(name,40) { s => s.str_width().to_i32()*10 }
+    assert lines==["abc","👩🏽‍💻dé","fg"]
+    assert wrap("short",50,{ s => s.len().to_i32()*10 })==["short"]
+}
+
+// Align the full name with the abbreviated one, just below its row.
+priv fn paint_tip(name: str, row: Rect) needs { Native } {
+    let lines = wrap(name,std.num.min(960,Native.width()-28)) { s => Native.measure(s,0) }
+    let w: i32 = 0
+    for line in lines { w=std.num.max(w,Native.measure(line,0)+16) }
+    let h = lines.len().to_i32()*EDIT_HEIGHT+8
+    let x = std.num.max(6,std.num.min(row.x+19,Native.width()-w-6))
+    let below = row.y+row.h+3
+    let y = if below+h+6<=Native.height() { below } else { std.num.max(3,row.y-h-3) }
+    Native.panel(rect(x,y,w,h))
+    let center = y+4+EDIT_HEIGHT/2
+    for line in lines {
+        text(line,x+8,center,w-16,0xd9ddef)
+        center+=EDIT_HEIGHT
     }
 }
 
@@ -262,7 +308,8 @@ priv fn paint(mut a: App) needs { Native } {
     for t in a.tiles {
         if t.axis>0 { Native.fill(t.line,if inside(divider(t),a.mouse.x,a.mouse.y) {0x92b9ff} else {0x383b4e}) }
     }
-    for id in a.order { paint_pane(a,a.panes[id],hit) }
+    let tip=Rect {}
+    for id in a.order { paint_pane(a,a.panes[id],hit,mut tip) }
     if a.preview && a.preview_box.w>=20 && a.preview_box.h>=BAR_HEIGHT {
         let r=a.preview_box
         Native.clip(r)
@@ -293,6 +340,7 @@ priv fn paint(mut a: App) needs { Native } {
         }
         Native.clip(Rect {})
     }
+    if tip.w>0 { paint_tip(fetch("name",hit.pane.to_u64(),hit.item),tip) }
     if a.drop!="" && panel_visible(a,a.to) {
         let target=if a.to==PREVIEW_ID { a.preview_box } else { a.panes[a.to].box }
         let b=if a.drop=="copy" { target } else { dock_box(target,a.drop) }

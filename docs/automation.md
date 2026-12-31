@@ -2,10 +2,10 @@
 
 Pass one UTF-8 file to `--script FILE`, or use `--script -` to send lines over stdin. Each line contains a command, one space, then its argument. The rest of the line is literal, including spaces and quotes. Use forward slashes for paths. Blank lines and lines beginning with `#` are ignored. Lines must be shorter than 65,535 bytes.
 
-The script uses the same model, selection and commands as the window. Layout changes persist across runs. Set `WORKBENCH_CONFIG` to a separate config path to isolate scripted layouts. It runs with your file permissions. Only run trusted scripts. A file without `quit` leaves the window open for interactive use. Closing stdin requests exit. Include `wait` before exiting if a job must finish. No network control endpoint is opened.
+The script uses the same model, selection and commands as the window. Layout changes and pane folders persist across runs, so start with an absolute `cd` unless the config is new. Set `WORKBENCH_CONFIG` to a separate config path to isolate scripted layouts. It runs with your file permissions. Only run trusted scripts. A file without `quit` leaves the window open for interactive use. Closing stdin requests exit. Include `wait` before exiting if a job must finish. No network control endpoint is opened.
 
 ```sh
-printf 'cd src\nwait\nselect core\nopen\nwait\nstate\nlist 0 10\nquit\n' | ./build/workbench --script -
+printf 'cd %s/src\nwait\nselect core\nopen\nwait\nstate\nlist 0 10\nquit\n' "$PWD" | ./build/workbench --script -
 ```
 
 Agents can keep the child alive and write multiple batches. Send `wait` followed by `state` and read one JSON line to synchronize. Only queries produce stdout. For offscreen use on Linux, set `SDL_VIDEO_DRIVER=dummy` and optionally `SDL_AUDIO_DRIVER=dummy`. This exercises the software renderer with a separate clipboard. Use a real display for display performance measurements.
@@ -20,14 +20,14 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | `wait` or `wait idle` | Wait for active scans, visible metadata, scrolling, jobs, device discovery and the selected preview. Times out after 60 seconds. Background icon decoding may continue |
 | `wait 300` | Delay the next command by 300 ms while the UI continues running |
 | `cd PATH`, `parent`, `back`, `forward`, `home`, `refresh` | Navigate the focused pane. Path arguments can be relative |
-| `filter QUERY`, `filter`, `commit` | Set the query, clear it or keep its current directory |
+| `filter QUERY`, `filter`, `commit` | Set the query, close the filter as Escape does or keep its current directory |
 | `select NAME`, `extend NAME`, `toggle NAME`, `all`, `clear`, `open` | Select by exact displayed basename, modify selection or open the cursor. Use `wait` after changing location or filter before selecting by name |
 | `scroll ROWS` | Scroll by a signed number of rows |
 | `focus N`, `next`, `previous`, `layout N` | Focus a one-based pane or choose a preset from 1 to 4 |
 | `split right`, `split bottom`, `swap [N]`, `close`, `balance` | Rearrange panes |
 | `dock 2 left`, `resize root 600` | Dock at left, right, top or bottom. Resize a split in thousandths of its parent |
 | `canvas [PATH]`, `markdown [PATH]`, `edit-document` | Create a tile, open a saved board or note by path, or edit the selected text file. Use `wait` after loading |
-| `save [PATH]`, `save-as [PATH]`, `export [PATH]` | Save the focused document, save a new copy, or export a canvas as PNG. Omitting a required path opens a prompt. Use `wait` before relying on the result |
+| `save [PATH]`, `save-as [PATH]`, `export [PATH]`, `export-transparent [PATH]` | Save the focused document, save a new copy, or export a canvas as PNG with its background (dark when none is set) or a transparent one. Omitting a required path opens a prompt. Use `wait` before relying on the result |
 | `maximize`, `key F11` | Maximize the focused document or restore the previous tiles |
 | `column size`, `sort date`, `density`, `hidden`, `thumbnails` | Toggle settings. Columns accept size, kind and date. Sorting adds name. Repeat the current sort to reverse it |
 | `preview on`, `preview off`, `preview-width 520` | Show or hide the preview. Width controls the default sidebar (0 for automatic sizing). Use the split divider after docking |
@@ -40,7 +40,7 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | `places [SEARCH]` | Open quick navigation for the focused pane. Use `wait` to include drives, `state` to read choices and `key Enter` to open the highlighted result |
 | `config` | Open the active config file in a text editor. `state.config` reports its path. `wait` waits for the launch request to finish |
 | `key Ctrl+L`, `text VALUE`, `key Enter` | Drive the normal key and text handlers, including path and filter editing |
-| `click X Y`, `right X Y`, `down X Y [Alt]`, `motion X Y`, `up X Y`, `wheel X Y DELTA` | Use logical window coordinates. Press on a row, move over another pane and release to copy the selection. Follow with `wait`. Use `down X Y Alt` to drag the pane or preview itself |
+| `click X Y`, `middle X Y`, `right X Y`, `down X Y [Alt]`, `motion X Y`, `up X Y`, `wheel X Y DELTA` | Use logical window coordinates. Press on a row, move over another pane and release to copy the selection. Follow with `wait`. Use `down X Y Alt` to drag the pane or preview itself |
 | `capture PATH` | Save the current frame to a new PNG file. Existing files are protected |
 | `recover`, `quit` | Clear a reported failure or end the session |
 
@@ -66,7 +66,11 @@ On Linux, run `python3 scripts/test-unicode.py` after building. It needs Pillow 
 
 ## App launch checks
 
-On Linux, run `bash scripts/test-launch.sh` after building. It needs `jq` and a systemd user session. It starts fake windowless apps as the terminal, a custom program and a default application, and checks that each app and its children leave Workbench's systemd unit.
+On Linux, run `bash scripts/test-launch.sh` after building. It needs `jq` and a systemd user session. It starts fake windowless apps as the terminal, a custom program and a default application, and checks that each app and its children leave Workbench's systemd unit. It also checks the arguments and working directory passed by the `terminal` and `editor` settings.
+
+## Restart checks
+
+Run `python3 scripts/test-folders.py` after building. It restarts Workbench with a temporary config and checks that each pane reopens in its folder, including after a swap, a split and a deleted folder.
 
 ## File drag checks
 

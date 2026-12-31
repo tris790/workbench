@@ -26,6 +26,7 @@ priv fn update(mut a: App, now:u64) -> bool needs { Native } {
     for id in a.order {
         if a.panes[id].document!="" { continue }
         if update_pane(mut a.panes[id],a.settings.row) { a.dirty=true }
+        if a.panes[id].restoring && Native.done(id) { check_restored(mut a,id) }
         if Native.busy(id) || a.panes[id].pos.target!=a.panes[id].pos.offset { pending=true }
     }
     let focused=a.focus
@@ -67,6 +68,7 @@ priv fn update(mut a: App, now:u64) -> bool needs { Native } {
         }
     }
     if (a.mode is "devices" | "places") && !a.device_busy && now>=a.next_devices { device_scan(mut a) }
+    if a.tip_at>0 && now>=a.tip_at { a.tip_at=0;a.tip=true;a.dirty=true }
     if a.notice!="" && now>=a.expiry { a.notice="";a.dirty=true }
     if a.dirty { sync_preview(mut a) }
     pending || a.working || Native.preview("busy",0.0,0,0)>0.0 || get("status")=="playing"

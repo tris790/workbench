@@ -232,7 +232,7 @@ static PreviewContent file_excerpt(SDL_IOStream *io, Uint64 size) {
             SDL_free(buf);
             char *text = NULL;
             SDL_asprintf(&text, "%s%s", converted, truncated ? "\n…" : "");
-            return (PreviewContent){.kind = TEXT, .text = text};
+            return (PreviewContent){.kind = TEXT, .text = text, .contents = true};
         }
     }
     bool binary = false;
@@ -263,6 +263,7 @@ static PreviewContent file_excerpt(SDL_IOStream *io, Uint64 size) {
     }
     buf[n] = 0;
     PreviewContent content = message(TEXT, buf + (g_str_has_prefix(buf, "\xef\xbb\xbf") ? 3 : 0));
+    content.contents = true;
     SDL_free(buf);
     return content;
 }

@@ -23,6 +23,13 @@ static char *kde_value(const char *group, const char *key) {
     return NULL;
 }
 
+static const Terminal *known_terminal(const char *program) {
+    g_autofree char *base = g_path_get_basename(program);
+    for (size_t i = 0; i < G_N_ELEMENTS(terminals); i++)
+        if (!strcmp(terminals[i].exe, base)) return &terminals[i];
+    return NULL;
+}
+
 static const Terminal *terminal_app(void) {
     g_autofree char *preferred = kde_value("[General]", "TerminalApplication");
     const char *choices[] = {g_getenv("TERMINAL"), preferred, NULL};
@@ -39,16 +46,20 @@ static const Terminal *terminal_app(void) {
     return NULL;
 }
 
-bool open_terminal(const char *path, char *error, int capacity) {
-    const Terminal *app = terminal_app();
-    if (!app) return result(SDL_SetError("No supported terminal found"), error, capacity);
+bool open_terminal(const char *path, const char *program, const char **args, int count, bool custom,
+                   char *error, int capacity) {
+    const Terminal *app = *program ? known_terminal(program) : terminal_app();
+    if (!app && !*program) return result(SDL_SetError("No supported terminal found"), error, capacity);
+    const char *exe = *program ? program : app->exe;
+    // Other terminals start in the working directory they inherit.
+    if (custom || !app) return launch_in(path, exe, args, count, error, capacity);
     if (g_str_has_suffix(app->option, "=")) {
         g_autofree char *dir = g_strconcat(app->option, path, NULL);
-        return launch(app->exe, (const char *[]){dir}, 1, error, capacity);
+        return launch_with(path, exe, (const char *[]){dir}, 1, args, count, error, capacity);
     }
     if (!strcmp(app->exe, "wezterm"))
-        return launch(app->exe, (const char *[]){"start", "--cwd", path}, 3, error, capacity);
-    return launch(app->exe, (const char *[]){app->option, path}, 2, error, capacity);
+        return launch_with(path, exe, (const char *[]){"start", "--cwd", path}, 3, args, count, error, capacity);
+    return launch_with(path, exe, (const char *[]){app->option, path}, 2, args, count, error, capacity);
 }
 
 static GAppInfo *desktop_for(const char *exe) {
@@ -121,10 +132,10 @@ static char *named_icon(const char *name) {
     return NULL;
 }
 
-SDL_Surface *application_icon(bool terminal, const char *editor, char **file) {
-    const Terminal *term = terminal ? terminal_app() : NULL;
-    if (terminal && !term) return NULL;
-    const char *exe = term ? term->exe : editor;
+SDL_Surface *application_icon(bool terminal, const char *program, char **file) {
+    const Terminal *term = terminal && !*program ? terminal_app() : NULL;
+    if (terminal && !*program && !term) return NULL;
+    const char *exe = term ? term->exe : program;
     g_autoptr(GAppInfo) app = *exe ? desktop_for(exe) : text_editor();
     GIcon *icon = app ? g_app_info_get_icon(app) : NULL;
     if (G_IS_FILE_ICON(icon)) {

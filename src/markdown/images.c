@@ -60,6 +60,25 @@ struct Images {
     Slot slots[32];
 };
 
+// Closing a document must not wait for a large photo. Its worker cancels,
+// then releases everything except the textures, which belong to the UI.
+static SDL_AtomicInt workers;
+
+static void release(Images *cache) {
+    for (size_t i = 0; i < SDL_arraysize(cache->slots); ++i) {
+        SDL_DestroySurface(cache->slots[i].surface);
+        g_free(cache->slots[i].path);
+    }
+    SDL_DestroyMutex(cache->lock);
+    SDL_DestroyCondition(cache->wake);
+    g_free(cache);
+}
+
+void markdown_shutdown(void) {
+    while (SDL_GetAtomicInt(&workers))
+        SDL_Delay(1);
+}
+
 static SDL_Surface *decode(PreviewRequest *r) {
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(r->path, &info) || info.type != SDL_PATHTYPE_FILE || obsolete(r))
@@ -109,6 +128,8 @@ static int SDLCALL worker(void *data) {
         }
     }
     SDL_UnlockMutex(cache->lock);
+    release(cache);
+    SDL_AddAtomicInt(&workers, -1);
     return 0;
 }
 
@@ -130,8 +151,12 @@ SDL_Texture *md_image(Markdown *m, const char *path, bool *pending) {
         m->images = g_new0(Images, 1);
         m->images->lock = SDL_CreateMutex();
         m->images->wake = SDL_CreateCondition();
-        if (m->images->lock && m->images->wake)
+        if (m->images->lock && m->images->wake) {
+            SDL_AddAtomicInt(&workers, 1);
             m->images->worker = SDL_CreateThread(worker, "markdown-images", m->images);
+            if (!m->images->worker)
+                SDL_AddAtomicInt(&workers, -1);
+        }
     }
     Images *cache = m->images;
     if (!cache->worker)
@@ -203,23 +228,18 @@ void md_images_free(Markdown *m) {
     Images *cache = m->images;
     if (!cache)
         return;
-    if (cache->worker) {
-        SDL_LockMutex(cache->lock);
-        cache->stop = true;
-        for (size_t i = 0; i < SDL_arraysize(cache->slots); ++i)
-            SDL_AddAtomicU32(&cache->slots[i].generation, 1);
-        SDL_SignalCondition(cache->wake);
-        SDL_UnlockMutex(cache->lock);
-        SDL_WaitThread(cache->worker, NULL);
-    }
-    for (size_t i = 0; i < SDL_arraysize(cache->slots); ++i) {
-        Slot *s = cache->slots + i;
-        SDL_DestroyTexture(s->texture);
-        SDL_DestroySurface(s->surface);
-        g_free(s->path);
-    }
-    SDL_DestroyMutex(cache->lock);
-    SDL_DestroyCondition(cache->wake);
-    g_free(cache);
     m->images = NULL;
+    for (size_t i = 0; i < SDL_arraysize(cache->slots); ++i)
+        SDL_DestroyTexture(cache->slots[i].texture);
+    if (!cache->worker) {
+        release(cache);
+        return;
+    }
+    SDL_DetachThread(cache->worker);
+    SDL_LockMutex(cache->lock);
+    cache->stop = true;
+    for (size_t i = 0; i < SDL_arraysize(cache->slots); ++i)
+        SDL_AddAtomicU32(&cache->slots[i].generation, 1);
+    SDL_SignalCondition(cache->wake);
+    SDL_UnlockMutex(cache->lock);
 }

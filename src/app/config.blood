@@ -20,6 +20,9 @@ priv struct Place {
 
 priv struct Settings {
     editor: str = ""
+    editor_args: Vec<str> = []
+    terminal: str = ""
+    terminal_args: Vec<str> = []
     layout: u64 = 2
     preview: bool = false
     preview_width: i32 = 0
@@ -39,20 +42,32 @@ priv struct Settings {
     bindings: Map<str,str> = []
 }
 
+priv fn arguments(obj: std.json.Cursor, key: str, fallback: Vec<str>) -> Vec<str> fails { std.json.Bad } {
+    let .Some(list) = obj.get_field(key)? else { return fallback.clone() }
+    let args: Vec<str> = list.decode()?
+    for arg in args {
+        if arg.contains("\0") { fail std.json.Bad {at:0,expected:"argument without NUL",found:.Other} }
+    }
+    args
+}
+
 priv fn parse_settings(source: str) -> Settings fails { std.json.Bad } {
     let parser = std.json.Cursor.new(source)
     let .Some(doc) = parser.next_doc()? else { fail std.json.Bad {at:0,expected:"settings object",found:.End} }
     let height = doc.i64_or("rowHeight",DEFAULT_ROW.to_i64())?
     let editor = doc.str_or("editor","")?
+    let terminal = doc.str_or("terminal","")?
     let layout = doc.i64_or("layout",2)?
     let width = doc.i64_or("previewWidth",0)?
     let sort = doc.str_or("sortBy","name")?
     if height < 18 || height > 48 || layout < 1 || layout > 4 || width < 0 || width > 10000 ||
-        editor.contains("\0") || !(sort is "name" | "size" | "date" | "kind") {
+        editor.contains("\0") || terminal.contains("\0") || !(sort is "name" | "size" | "date" | "kind") {
         fail std.json.Bad { at: 0, expected: "valid setting", found: .Other }
     }
     let settings = Settings {
-        editor, layout: layout.to_u64(), preview_width: width.to_i32(),
+        editor, editor_args: arguments(doc,"editorArguments",[])?,
+        terminal, terminal_args: arguments(doc,"terminalArguments",[])?,
+        layout: layout.to_u64(), preview_width: width.to_i32(),
         preview: doc.bool_or("preview",false)?,
         sort: sort_mode(sort), descending: doc.bool_or("sortDescending",false)?,
         row: height.to_i32(),
@@ -97,10 +112,7 @@ priv fn parse_settings(source: str) -> Settings fails { std.json.Bad } {
             let targets: Vec<str> = if obj.get_field("targets")? is .Some(t) { t.decode()? }
                 else if quick && command!="edit-file" { ["file","folder","current","multiple"] }
                 else { ["file","folder","current"] }
-            let args: Vec<str> = if obj.get_field("arguments")? is .Some(a) { a.decode()? } else { ["{path}"] }
-            for arg in args {
-                if arg.contains("\0") { fail std.json.Bad {at:0,expected:"argument without NUL",found:.Other} }
-            }
+            let args = arguments(obj,"arguments",["{path}"])?
             let item=Shortcut { name, exe, command, scope, wsl, icon, args, targets }
             if quick { settings.quick.push(move item) } else { settings.shortcuts.push(move item) }
         }
@@ -147,7 +159,7 @@ priv fn apply_settings(mut a: App, config: Settings) needs { Native } {
     if a.was_loaded { notify(mut a,"Settings reloaded") }
     else {
         restore_layout(mut a)
-        a.saved_layout=encode_layout(a)
+        a.saved_layout=get("layout")
         a.saved_focus=a.focus
     }
     a.was_loaded=true

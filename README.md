@@ -22,7 +22,7 @@ cd workbench
 | Platform | Command | Setup |
 | --- | --- | --- |
 | Linux | `./install.sh` | Uses pacman, apt or dnf for missing dependencies. Your repositories need SDL 3.4+ and SDL3_ttf. |
-| Windows x64 | `.\install.cmd` | Run in PowerShell or Command Prompt. Uses WinGet to install MSYS2 if needed. |
+| Windows x64 | `.\install.cmd` | Run in PowerShell or Command Prompt. Builds inside WSL (Ubuntu 24.04 or newer) and installs no build tools on Windows. |
 
 Open **Workbench** from the application launcher or Start menu, or run `workbench2` in a new terminal. On Linux, include `~/.local/bin` in your `PATH`.
 
@@ -38,7 +38,7 @@ Press **Ctrl+,** to open [`config.json`](config.example.json) in a text editor. 
 | Windows | `%APPDATA%\workbench2\config.json` |
 | macOS | `~/Library/Application Support/workbench2/config.json` |
 
-Workbench saves window and pane layout in `layout.json` beside the default config. Set `WORKBENCH_CONFIG` to use a [custom configuration path](docs/usage.md#configuration).
+Workbench saves the window, pane layout and last folders in `layout.json` beside the default config. Set `WORKBENCH_CONFIG` to use a [custom configuration path](docs/usage.md#configuration).
 
 ## Build from source
 
@@ -66,7 +66,7 @@ Run `make check` for tests and type checks.
 
 ### Windows and macOS
 
-For Windows x64, follow the [MSYS2 UCRT64 build and portable packaging guide](docs/windows.md#build-locally). The Windows build has been cross-compiled but still needs native testing. The macOS arm64 build is unverified.
+For Windows x64, run `./build-windows.sh` in WSL or on x86-64 Linux. It creates the app and portable ZIP in `build-windows/`. See the [Windows build guide](docs/windows.md#build-locally). The Windows build has been cross-compiled but still needs native testing. The macOS arm64 build is unverified.
 
 ## Licenses
 

@@ -149,7 +149,7 @@ state""")
     (folder / "malformed").write_bytes(b"bad \xff text")
     (folder / "binary").write_bytes(b"\x00\xff")
     states = run(root, f"""wait
-open {folder}
+cd {folder}
 wait
 select utf16
 wait
@@ -186,7 +186,7 @@ state""")
         z.writestr("é", "one")
         z.writestr(accent, "")
     result, = run(root, f"""wait
-open {folder}
+cd {folder}
 wait
 select both.zip
 decompress

@@ -2,6 +2,7 @@
 #include "platform/system.h"
 #include "internal.h"
 #include "ui/draw.h"
+#include "markdown/markdown.h"
 #include <math.h>
 #include <libavutil/log.h>
 
@@ -39,6 +40,7 @@ typedef struct {
     SDL_Texture *texture, *detail_texture;
     SDL_Rect detail_crop;
     PreviewContent shown;
+    Markdown *document; // Rendered Markdown or highlighted code
     char *path;
     bool busy, play_on_ready, detail;
     int page, line, max_line, wrap_columns, rows;
@@ -184,6 +186,8 @@ static void discard_shown(void) {
     view.starts = NULL;
     view.wrapped = NULL;
     view.wrap_columns = view.rows = 0;
+    markdown_free(view.document);
+    view.document = NULL;
     discard_content(&view.shown);
 }
 
@@ -220,6 +224,7 @@ void preview_shutdown(void) {
     SDL_UnlockMutex(work.lock);
     if (work.loader) SDL_WaitThread(work.loader, NULL);
     if (work.icons) SDL_WaitThread(work.icons, NULL);
+    markdown_shutdown();
     SDL_DestroyCondition(work.changed);
     SDL_DestroyMutex(work.lock);
     SDL_zero(work);
@@ -253,8 +258,8 @@ SDL_Texture *preview_thumbnail(const char *path) {
     return path && *path ? cached_icon(FILE_ICON, path) : NULL;
 }
 
-SDL_Texture *preview_app_icon(bool terminal, const char *editor) {
-    return cached_icon(terminal ? TERMINAL_ICON : EDITOR_ICON, editor ? editor : "");
+SDL_Texture *preview_app_icon(bool terminal, const char *program) {
+    return cached_icon(terminal ? TERMINAL_ICON : EDITOR_ICON, program ? program : "");
 }
 
 static bool upload_icons(void) {
@@ -287,6 +292,7 @@ bool preview_tick(void) {
         view.hint_until = 0;
         changed = true;
     }
+    if (view.document && markdown_tick(view.document)) changed = true;
     SDL_LockMutex(work.lock);
     PreviewContent next = work.ready;
     work.ready = (PreviewContent){0};
@@ -323,12 +329,13 @@ bool preview_tick(void) {
     }
     discard_shown();
     view.shown = next;
+    if (next.contents) view.document = markdown_viewer(view.path, next.text);
     if (view.play_on_ready && playable()) preview_toggle_play();
     view.play_on_ready = false;
     return true;
 }
 
-bool preview_busy(void) { return view.busy; }
+bool preview_busy(void) { return view.busy || (view.document && markdown_busy(view.document)); }
 
 const char *preview_status(void) {
     static const char *names[] = {"empty","text","folder","archive","pdf","image","audio",
@@ -397,6 +404,8 @@ void preview_scroll(int lines) {
         if (next != view.page) { view.page = next; request_load(true); }
     } else if (playable()) {
         preview_seek(lines > 0 ? 5 : -5);
+    } else if (view.document) {
+        markdown_scroll(view.document, lines);
     } else {
         view.line = (int)SDL_clamp((Sint64)view.line + lines, 0, view.max_line);
     }
@@ -694,6 +703,8 @@ void preview_draw(SDL_FRect area, SDL_FPoint pointer, bool scrubbing) {
         center_text(view.shown.playing ? "Playing audio" : "Audio", top, 1, 0xd9ddef);
         for (int i = 0; i < count; ++i)
             center_text(lines[i], top+6+(i+1)*LINE_HEIGHT, 0, 0xa8b1cb);
+    } else if (view.document) {
+        markdown_view(view.document, (Rect){(int)area.x, (int)area.y, (int)area.w, (int)area.h});
     } else if (view.shown.text) {
         draw_excerpt();
     } else if (view.texture) {

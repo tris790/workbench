@@ -58,7 +58,24 @@ def main():
                 run("key Escape", "mkdir nested", "wait", "text nes", "wait", "key Enter")
                 assert current(undo)["filter"] == "nes"
                 assert current(redo)["path"] == str(src / "nested")
-                run("key Escape", "wait", undo)
+                # Escape stays in the folder the filter reached.
+                s = current("key Escape")
+                assert (s["path"], s["filter"]) == (str(src / "nested"), "")
+                s = current("key Alt+Left")
+                assert s["path"] == str(src)
+                # Without leaving the folder it restores the selection.
+                run("select nested", "text bet")
+                s = current("key Escape")
+                assert (s["path"], s["cursor"]) == (str(src), "nested")
+                # A missing folder is never committed.
+                run("filter missing/")
+                assert current("key Escape")["path"] == str(src)
+                # The highlighted entry survives, and erasing goes back.
+                s = current("filter ../ds", "wait", "key Escape")
+                assert (s["path"], s["cursor"]) == (str(root), "dst")
+                run(f"cd {src}", "text nested/")
+                assert current("key Ctrl+A", "key Backspace")["path"] == str(src)
+                run(f"cd {src}", undo)
                 assert not (src / "nested").exists()
                 run("new-file fresh")
                 assert run(redo)["message"] == "Nothing to redo"

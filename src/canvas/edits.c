@@ -24,6 +24,8 @@ static void release_change(Change *ch) {
 }
 
 static void discard_oldest(Canvas *c, int count) {
+    while (count < c->edits && c->history[count].joined)
+        ++count;
     for (int i = 0; i < count; ++i)
         release_change(c->history + i);
     c->edits -= count;
@@ -39,6 +41,18 @@ void board_clear_history(Canvas *c) {
 // A change owns one side of a whole edit. Move the intervening runs just
 // once, even when a large selection is interleaved with unselected objects.
 static void exchange(Canvas *c, Change *ch) {
+    Uint64 revision = c->revision;
+    c->revision = ch->revision;
+    ch->revision = revision;
+    c->redraw = true;
+    if (ch->kind == SET_PAPER) {
+        Uint32 paper = c->paper;
+        c->bytes = c->bytes - (paper ? 4 : 0) + (ch->paper ? 4 : 0);
+        c->paper = ch->paper;
+        ch->paper = paper;
+        c->restyle = true;
+        return;
+    }
     bool adding = ch->kind == INSERT_ITEMS, removing = ch->kind == REMOVE_ITEMS;
     int read = adding ? c->count : ch->entries[0].at;
     int write = adding ? read + ch->count : read;
@@ -94,27 +108,27 @@ static void exchange(Canvas *c, Change *ch) {
         if (c->tool == SELECT)
             c->picked = ch->count;
     }
-    Uint64 revision = c->revision;
-    c->revision = ch->revision;
-    ch->revision = revision;
     c->candidate = -1;
     c->snap = 0;
     board_resolve_links(c, false);
     board_refresh_selection(c);
-    c->redraw = true;
 }
 
 void board_history(Canvas *c, bool undo) {
     if (undo && c->applied)
-        exchange(c, &c->history[--c->applied]);
-    if (!undo && c->applied < c->edits)
-        exchange(c, &c->history[c->applied++]);
+        do
+            exchange(c, &c->history[--c->applied]);
+        while (c->applied && c->history[c->applied].joined);
+    else if (!undo && c->applied < c->edits)
+        do
+            exchange(c, &c->history[c->applied++]);
+        while (c->applied < c->edits && c->history[c->applied].joined);
 }
 
 static bool fits(const Canvas *c, const Change *ch) {
     if (ch->kind == INSERT_ITEMS && ch->count > MAX_OBJECTS - c->count)
         return false;
-    size_t bytes = c->bytes, pixels = c->pixels, paths = c->paths;
+    size_t bytes = c->bytes + (ch->kind == SET_PAPER ? 4 : 0), pixels = c->pixels, paths = c->paths;
     for (int i = 0; i < ch->count; ++i) {
         const EditEntry *entry = ch->entries + i;
         if (ch->kind != INSERT_ITEMS) {
@@ -160,14 +174,18 @@ static bool commit(Canvas *c, Change ch, bool select) {
         for (int i = 0; i < ch.count; ++i)
             ch.entries[i].alternate.id = ++c->next_id;
     ch.revision = ++c->serial;
+    ch.joined = c->cut;
     exchange(c, &ch);
     c->history[c->edits++] = ch;
     c->applied = c->edits;
     // Conservatively charge shared images and paths. Keep at least the last undo.
     size_t budget = 128u << 20;
+    int newest = c->edits - 1;
+    while (newest && c->history[newest].joined)
+        --newest;
     for (int i = c->edits - 1; i >= 0; --i) {
         size_t cost = c->history[i].cost;
-        if (cost > budget && i < c->edits - 1) {
+        if (cost > budget && i < newest) {
             discard_oldest(c, i + 1);
             break;
         }
@@ -199,6 +217,35 @@ void board_edit(Canvas *c, int at, Shape s) {
                  .entries = entries,
                  .count = 1};
     commit(c, ch, false);
+}
+
+// Replace images with what is left of them and insert each piece above its
+// source. Takes ownership of both lists, including on failure.
+bool board_split(Canvas *c, EditEntry *rest, EditEntry *pieces, int count) {
+    Change added = {.kind = INSERT_ITEMS, .entries = pieces, .count = count};
+    if (!commit(c, (Change){.kind = REPLACE_ITEMS, .entries = rest, .count = count}, false)) {
+        release_change(&added);
+        return false;
+    }
+    c->cut = true;
+    if (commit(c, added, false))
+        return true;
+    board_revert_cut(c);
+    return false;
+}
+
+void board_revert_cut(Canvas *c) {
+    c->cut = false;
+    c->tool = CUT;
+    board_history(c, true);
+    while (c->edits > c->applied)
+        release_change(&c->history[--c->edits]);
+}
+
+void board_set_paper(Canvas *c, Uint32 paper) {
+    board_style.paper = paper;
+    if (paper != c->paper)
+        commit(c, (Change){.kind = SET_PAPER, .paper = paper}, false);
 }
 
 bool board_insert(Canvas *c, const Shape *items, int count) {
@@ -237,19 +284,21 @@ void board_edit_picked(Canvas *c, int op) {
             at = c->count + i;
         } else if (op == TRANSFORM_PICKED)
             s = board_transformed(c, at);
-        else if (op >= TEXT_SWATCH && op < TEXT_SWATCH + N_COLORS)
-            set_text_color(&s, op - TEXT_SWATCH);
+        else if (op == TEXT_INK)
+            set_text_color(&s, c->mix);
+        else if (op == OPACITY)
+            s.clear = c->clear;
         else if (s.kind != PHOTO) {
             if (op == FILL && (s.kind == BOX || s.kind == OVAL))
                 s.filled = c->filled;
             else if (op == WEIGHT && s.kind != LABEL)
                 s.weight = board_widths[c->weight] / c->zoom;
-            else if (op >= SWATCH && op < MINUS)
-                s.color = board_colors[c->swatch];
+            else if (op == INK)
+                s.color = c->mix;
         }
         const Shape *old = c->items + c->picks[i];
         changed |= old->weight != s.weight || old->color != s.color || old->filled != s.filled ||
-                   old->label_swatch != s.label_swatch;
+                   old->label_swatch != s.label_swatch || old->label_ink != s.label_ink || old->clear != s.clear;
         entries[i] = (EditEntry){at, s};
         if (s.data)
             ++s.data->refs;

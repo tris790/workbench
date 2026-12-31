@@ -9,7 +9,7 @@ static const Uint32 colors[] = {
     [BODY] = 0xd5daef,     [STRONG] = 0xf4f7ff,  [EMPHASIS] = 0xc9b5fa, [INLINE] = 0xeebc93,
     [LINK] = 0x8fbaff,     [MARKER] = 0x91a4ca,  [KEYWORD] = 0xc6a0ff,  [NUMBER] = 0xf0b081,
     [STRING] = 0x97d5aa,   [COMMENT] = 0x8494af, [CALL] = 0x8fc4ff,     [TITLE] = 0xa8c9ff,
-    [SUBTITLE] = 0x9addd8,
+    [SUBTITLE] = 0x9addd8, [TYPE] = 0x86d5dc,
 };
 
 static void fill(int x, int y, int w, int h, Uint32 color) {
@@ -380,9 +380,12 @@ static void paint_view(Markdown *m, int side) {
     Rect box = v->box;
     if (box.w <= 0 || box.h <= 0)
         return;
-    clip(box);
     bool preview = side == PREVIEW;
-    host_fill(&box, preview ? 0x1b1d2b : 0x1d1e2a);
+    // The preview pane sets its own clip and background.
+    if (!m->viewer) {
+        clip(box);
+        host_fill(&box, preview ? 0x1b1d2b : 0x1d1e2a);
+    }
     if (m->reveal)
         follow(m, side);
     else
@@ -395,7 +398,7 @@ static void paint_view(Markdown *m, int side) {
     for (int i = v->line; i < line_count(m) && y < bottom; ++i) {
         Layout *l = md_layout(m, side, i);
         int left = preview ? x : x - 4;
-        if (line_at(m, i)->block != PLAIN) {
+        if (!m->code && line_at(m, i)->block != PLAIN) {
             fill(left, y, l->width + x - left, l->height, 0x151824);
             if (preview)
                 fill(left, y, 2, l->height, 0x53577d);
@@ -414,7 +417,7 @@ static void paint_view(Markdown *m, int side) {
             end = i + MIN(1., (double)(bottom - PAD - y) / l->height);
         y += l->height;
     }
-    if (preview && !m->text->len) {
+    if (preview && !m->viewer && !m->text->len) {
         label("Live preview", x, box.y + PAD + ROW / 2, box.w - v->gutter - PAD, 1, 0x8193b7);
         if (box.w >= 340)
             label("Drop an image or type ![](path)", x, box.y + PAD + ROW + ROW / 2, box.w - v->gutter - PAD,
@@ -447,6 +450,19 @@ void markdown_draw(Markdown *m, Rect area, bool focused) {
         paint_view(m, PREVIEW);
     m->reveal = false;
     SDL_SetRenderClipRect(renderer, clipped ? &prior : NULL);
+}
+
+void markdown_view(Markdown *m, Rect area) {
+    View *v = &m->views[PREVIEW];
+    v->box = area;
+    v->gutter = m->code ? 9 : 18;
+    paint_view(m, PREVIEW);
+    m->reveal = false;
+}
+
+void markdown_scroll(Markdown *m, int lines) {
+    if (m->views[PREVIEW].box.h > 0)
+        md_scroll(m, PREVIEW, (double)lines * ROW);
 }
 
 bool markdown_tick(Markdown *m) {

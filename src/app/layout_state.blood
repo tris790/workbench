@@ -1,7 +1,7 @@
 namespace workbench
 
-// Children precede their split. No window coordinates, paths or untrusted
-// child indices are needed to rebuild the tree.
+// Children precede their split. No window coordinates or untrusted child
+// indices are needed to rebuild the tree.
 @derive(std.Json)
 priv struct SavedTile {
     kind: str
@@ -19,6 +19,10 @@ priv struct SavedLayout {
     focus: u64
     windowWidth: i32 = 1120
     windowHeight: i32 = 720
+    // Stroke width from 1 to 4, stroke color and background.
+    canvas: str = ""
+    // One folder for each pane number in nodes.
+    folders: Vec<str> = []
     nodes: Vec<SavedTile> = []
 }
 
@@ -49,15 +53,19 @@ priv fn encode_layout(a: App) -> str {
         version:1,preset:a.settings.layout,defaultPreview:a.settings.preview,
         defaultWidth:a.settings.preview_width,preview:a.preview,width:a.preview_width,
         windowWidth:a.window_width,windowHeight:a.window_height,
+        canvas:a.canvas_style.clone(),
         focus:where_is(ids,a.focus),
     }
+    for id in ids { saved.folders.push(a.panes[id].cwd.clone()) }
     let _=save_tile(a,a.root,ids,mut saved.nodes)
     std.json.encode(saved)
 }
 
-priv fn decode_layout(mut a: App, source: str) -> u64 {
+priv fn decode_layout(mut a: App, source: str, mut folders: Vec<str>) -> u64 {
     let .Ok(saved)=try std.json.decode<SavedLayout>(source) else { return 0 }
     if saved.version!=1 { return 0 }
+    a.canvas_style=saved.canvas.clone()
+    folders=saved.folders.clone()
     if valid_window_size(saved.windowWidth,saved.windowHeight) {
         a.window_width=saved.windowWidth
         a.window_height=saved.windowHeight
@@ -98,15 +106,42 @@ priv fn decode_layout(mut a: App, source: str) -> u64 {
 }
 
 priv fn restore_layout(mut a: App) needs { Native } {
-    let count=decode_layout(mut a,get("layout"))
+    let folders:Vec<str>=[]
+    let count=decode_layout(mut a,get("layout"),mut folders)
+    if a.canvas_style!="" { let _=Native.send("canvas-style",a.canvas_style) }
+    a.canvas_style=get("canvas-style")
     if a.window_width!=1120 || a.window_height!=720 {
         let _=Native.send("window-size","${a.window_width} ${a.window_height}")
     }
-    if count==0 { return }
     let path=a.panes[0].cwd.clone()
     while a.panes.len()<count { let _=add_pane(mut a,path) }
-    if get("start")!="" { a.focus=0 }
+    // A folder passed on the command line takes over the first pane.
+    let started=get("start")!=""
+    for i in 0..std.num.min(folders.len(),a.panes.len()) {
+        if started && i==0 { continue }
+        restore_folder(mut a,i,folders[i])
+    }
+    if count==0 { return }
+    if started { a.focus=0 }
     layout(mut a)
+}
+
+priv fn restore_folder(mut a: App, id: u64, saved: str) needs { Native } {
+    let absolute=saved.starts_with("/") || saved.starts_with("mtp:/") || (a.windows && saved.len()>=3 && saved.byte(1)==':')
+    if !absolute || saved.contains("\0") || a.panes[id].document!="" || a.panes[id].cwd==saved { return }
+    navigate(mut a.panes[id],saved,false,a.settings.hidden)
+    a.panes[id].desired=""
+    a.panes[id].restoring=true
+}
+
+// A deleted folder or disconnected drive must not leave a dead pane at startup.
+priv fn check_restored(mut a: App, id: u64) needs { Native } {
+    a.panes[id].restoring=false
+    if a.panes[id].path!=a.panes[id].cwd || Native.count(id)>0 || fetch("error",id,0)=="" { return }
+    let home=a.home.clone()
+    notify(mut a,"Folder unavailable · ${a.panes[id].cwd}")
+    navigate(mut a.panes[id],home,false,a.settings.hidden)
+    a.panes[id].desired=""
 }
 
 priv fn valid_window_size(w: i32,h: i32) -> bool {
@@ -123,6 +158,17 @@ priv fn remember_window(mut a: App,w: i32,h: i32,now: u64) {
 
 priv fn persist_layout(mut a: App,now: u64) needs { Native } {
     if !a.was_loaded { return }
+    let style=get("canvas-style")
+    if style!=a.canvas_style {
+        a.canvas_style=move style
+        a.layout_pending=true
+    }
+    for i in a.order {
+        if a.panes[i].cwd==a.panes[i].remembered { continue }
+        a.panes[i].remembered=a.panes[i].cwd.clone()
+        a.layout_pending=true
+        a.next_save=now+400
+    }
     if a.running && (a.drag!="" || now<a.next_save || (!a.layout_pending && a.saved_focus==a.focus)) { return }
     a.next_save=now+400
     a.layout_pending=false
@@ -132,8 +178,9 @@ priv fn persist_layout(mut a: App,now: u64) needs { Native } {
 }
 
 test "layout restores pane order, focus, split ratios and a hidden preview after closing panes" {
-    let a=App {home:"/",windows:false,focus:4,order:[4,0],preview_docked:true,preview_width:340}
-    for i in 0..5 { a.panes.push(Pane {id:i,cwd:"/",path:"/"}) }
+    let a=App {home:"/",windows:false,focus:4,order:[4,0],preview_docked:true,preview_width:340,
+        canvas_style:"4 #8BB4FF transparent"}
+    for i in 0..5 { a.panes.push(Pane {id:i,cwd:"/folder $i",path:"/search"}) }
     a.tiles=[Tile {pane:4},Tile {axis:-1},Tile {pane:0},Tile {pane:PREVIEW_ID},
         Tile {axis:2,first:3,second:2,ratio:620}, Tile {axis:1,first:0,second:4,ratio:380}]
     a.root=5
@@ -144,10 +191,13 @@ test "layout restores pane order, focus, split ratios and a hidden preview after
     assert a.layout_pending && a.next_save==700
     let data=encode_layout(a)
     let b=App {home:"/",windows:false}
-    assert decode_layout(mut b,data)==2
+    let folders:Vec<str>=[]
+    assert decode_layout(mut b,data,mut folders)==2
+    assert folders==["/folder 0","/folder 4"]
+    assert b.canvas_style==a.canvas_style
     assert b.window_width==950 && b.window_height==640
     assert b.focus==1 && b.preview_docked && !b.preview && b.preview_width==340
-    b.panes=[Pane {id:0,cwd:"/",path:"/"},Pane {id:1,cwd:"/",path:"/"}]
+    b.panes=[Pane {id:0,cwd:folders[0].clone(),path:"/"},Pane {id:1,cwd:folders[1].clone(),path:"/"}]
     let root=b.root
     place(mut b,root,rect(0,0,1001,501))
     assert b.order[0]==1 && b.panes[1].box.w==380 && b.panes[0].box.h==501
@@ -160,17 +210,21 @@ test "layout restores pane order, focus, split ratios and a hidden preview after
 
 test "reject incomplete or duplicate layout nodes without replacing the live tree" {
     let a=App {home:"/",windows:false,tiles:[Tile {pane:0}]}
+    let folders:Vec<str>=[]
     let leaf=SavedTile {kind:"pane",value:0}
     let branch=SavedTile {kind:"x",value:500}
     let state=SavedLayout {version:1,preset:2,defaultPreview:false,defaultWidth:0,
         preview:true,width:300,focus:0,nodes:[leaf.clone(),branch.clone()]}
-    assert decode_layout(mut a,std.json.encode(state))==0
+    assert decode_layout(mut a,std.json.encode(state),mut folders)==0
     state.nodes=[leaf.clone(),leaf.clone(),branch]
-    assert decode_layout(mut a,std.json.encode(state))==0
+    assert decode_layout(mut a,std.json.encode(state),mut folders)==0
     state.nodes=[leaf]
     state.preset=3
-    assert decode_layout(mut a,std.json.encode(state))==0
+    assert decode_layout(mut a,std.json.encode(state),mut folders)==0
     assert !a.preview && a.tiles.len()==1 && a.tiles[0].pane==0
+    // Layouts saved before folders were stored still load.
+    let old=r#"{"version":1,"preset":2,"defaultPreview":false,"defaultWidth":0,"preview":false,"width":0,"focus":0,"nodes":[{"kind":"pane","value":0}]}"#
+    assert decode_layout(mut a,old,mut folders)==1 && folders.is_empty()
 }
 
 test "session documents leave the split and ratio of file panes intact" {
@@ -180,7 +234,8 @@ test "session documents leave the split and ratio of file panes intact" {
     a.tiles=[Tile {pane:0},Tile {pane:2},Tile {pane:1},
         Tile {axis:2,first:1,second:2,ratio:310},Tile {axis:1,first:0,second:3,ratio:420}]
     let b=App {home:"/",windows:false}
-    assert decode_layout(mut b,encode_layout(a))==2
+    let folders:Vec<str>=[]
+    assert decode_layout(mut b,encode_layout(a),mut folders)==2
     assert b.tiles.len()==3 && b.tiles[b.root].ratio==420
     assert b.tiles[0].pane==0 && b.tiles[1].pane==1
 }

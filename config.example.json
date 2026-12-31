@@ -1,5 +1,8 @@
 {
   "editor": "",
+  "editorArguments": [],
+  "terminal": "",
+  "terminalArguments": [],
   "layout": 2,
   "preview": false,
   "previewWidth": 0,
@@ -24,7 +27,7 @@
     {
       "name": "Terminal", "command": "terminal", "scope": "wsl",
       "executable": "wt.exe",
-      "arguments": ["new-tab", "{wslExe}", "--distribution", "{distro}", "--cd", "{linuxPath}"]
+      "arguments": ["-w", "0", "new-tab", "{wslExe}", "--distribution", "{distro}", "--cd", "{linuxPath}"]
     },
     { "name": "Editor", "command": "edit-file", "scope": "local" },
     {

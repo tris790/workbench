@@ -1,5 +1,6 @@
 *.sh text eol=lf
 *.mk text eol=lf
+*.lock text eol=lf
 Makefile text eol=lf
 *.blood text eol=lf
 *.cmd text eol=crlf

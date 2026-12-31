@@ -1,4 +1,5 @@
-# Run from the repository root. Only reads the checkout.
+# Run from the repository root with a new WORKBENCH_CONFIG, so that panes start
+# here and your saved folders stay unchanged. Only reads the checkout.
 cd src
 wait
 filter cr

@@ -1,7 +1,7 @@
 # Blood compiles the application, Clang links the native SDL host.
 CC = clang
 WINDOWS ?= $(if $(filter UCRT64,$(MSYSTEM)),1,0)
-PACKAGES = sdl3 sdl3-ttf libavcodec libavformat libavutil libswresample libswscale poppler-glib cairo pangocairo gio-2.0 libarchive
+PACKAGES = sdl3 sdl3-ttf libavcodec libavformat libavutil libswresample libswscale poppler-glib cairo zlib pangocairo gio-2.0 libarchive
 ifeq ($(WINDOWS),1)
 BUILD ?= build-windows
 EXE = .exe
@@ -39,7 +39,7 @@ ifeq ($(WINDOWS),1)
 all: $(BUILD)/workbench2.exe
 $(BUILD)/workbench2.exe: scripts/windows/launcher.c
 	@mkdir -p $(@D)
-	$(CC) -O2 -Wall -Wextra -fuse-ld=lld $< -ladvapi32 -o $@
+	$(CC) $(LDFLAGS) -O2 -Wall -Wextra -fuse-ld=lld $< -ladvapi32 -o $@
 ifeq ($(MSYSTEM),UCRT64)
 all: $(BUILD)/.runtime
 $(BUILD)/.runtime: $(APP) $(BUILD)/workbench2.exe scripts/windows/runtime.sh

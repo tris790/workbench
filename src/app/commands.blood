@@ -16,6 +16,7 @@ priv fn register(mut a: App) {
     command(mut a,"save","Save document","Ctrl+S")
     command(mut a,"save-as","Save document as…","Ctrl+Shift+S")
     command(mut a,"export","Export canvas as PNG…","Ctrl+Shift+E")
+    command(mut a,"export-transparent","Export canvas with transparent background…","")
     command(mut a,"devices","Drives and devices","Alt+D")
     command(mut a,"places","Quick navigation","Alt+P")
     command(mut a,"commit","Keep current search folder","Ctrl+Enter")
@@ -195,7 +196,7 @@ priv fn choices(mut a: App) needs { Native } {
         for c in a.commands {
             let (base,_)=split_command(c.cmd)
             if kind!="" && !document_command(base,kind) { continue }
-            if kind=="" && (c.cmd is "save" | "save-as" | "export" | "maximize") { continue }
+            if kind=="" && (c.cmd is "save" | "save-as" | "export" | "export-transparent" | "maximize") { continue }
             if c.cmd=="edit-document" && (target!="file" || remote || document_kind(a.panes[p].pos.name)=="canvas") { continue }
             if remote && (c.cmd is "canvas" | "markdown") { continue }
             if distro!="" && c.cmd=="trash" { continue }
@@ -221,7 +222,7 @@ priv fn choices(mut a: App) needs { Native } {
         for i in 0..a.settings.quick.len() {
             let item=a.settings.quick[i]
             if quick_matches(item,target,distro,archive) {
-                items.push(quick_choice(item,i,a.settings.editor))
+                items.push(quick_choice(item,i,a.settings))
             }
         }
     }
@@ -322,6 +323,22 @@ priv fn browse_to(mut a: App, dest: str) needs { Native } {
     navigate(mut a.panes[a.focus],path,true,a.settings.hidden)
 }
 
+// Closing the filter stays in the folder it reached. An unreadable or missing
+// folder, or a search that never left the origin, restores the original view.
+priv fn close_filter(mut a: App) needs { Native } {
+    let id=a.focus
+    a.panes[id].query_history=EditHistory {}
+    if a.panes[id].query.text=="" { return }
+    let folder=a.panes[id].path.clone()
+    if folder==a.panes[id].cwd || fetch("error",id,0)!="" {
+        filter(mut a.panes[id],Edit {},a.home,a.settings.hidden)
+        return
+    }
+    let name=a.panes[id].pos.name.clone()
+    navigate(mut a.panes[id],folder,true,a.settings.hidden)
+    if name!="" { a.panes[id].desired=move name }
+}
+
 priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
     let id = a.focus
     let folder = a.panes[id].path.clone()
@@ -390,20 +407,49 @@ priv fn quick_matches(item: Shortcut, target: str, distro: str, archive: bool) -
         (item.command!="decompress" || archive)
 }
 
-priv fn quick_choice(item: Shortcut, i: u64, editor: str) -> Choice {
+priv fn quick_choice(item: Shortcut, i: u64, settings: Settings) -> Choice {
     let tool=if item.icon!="" { "Custom" } else {
         match item.command {
             "terminal" => "Terminal", "edit-file" => "Editor",
             "compress" => "Compress", "decompress" => "Extract", _ => "Custom"
         }
     }
-    let icon=if tool=="Editor" { if item.exe!="" { item.exe.clone() } else { editor.clone() } }
-        else { item.icon.clone() }
+    let icon=if !(tool is "Editor" | "Terminal") { item.icon.clone() }
+        else if item.exe!="" { item.exe.clone() }
+        else if tool=="Editor" { settings.editor.clone() }
+        else { settings.terminal.clone() }
     Choice {label:item.name.clone(),cmd:"quick $i",icon,tool}
 }
 
 priv fn wsl_args(distro: str, dir: str, exe: str) -> Vec<str> {
     ["--distribution",distro.clone(),"--cd",app_path(dir,true,true),"--exec",exe.clone()]
+}
+
+priv fn has_target(args: Vec<str>) -> bool {
+    for arg in args {
+        if arg.contains("{path}") || arg.contains("{dir}") || arg=="{paths}" { return true }
+    }
+    false
+}
+
+// The editor setting always receives the path, last unless placed explicitly.
+priv fn editor_args(args: Vec<str>) -> Vec<str> {
+    let all=args.clone()
+    if !has_target(args) { all.push("{path}") }
+    all
+}
+
+priv fn windows_terminal(exe: str) -> bool {
+    std.text.ascii_lower_str(leaf(exe.replace("\\","/"))) is "wt.exe" | "wt"
+}
+
+// Reuse the most recent window. This also covers WSL actions in older configs.
+// An explicit window option always wins.
+priv fn tab_args(args: Vec<str>) -> Vec<str> {
+    if args.is_empty() || !(args[0] is "new-tab" | "nt") { return args.clone() }
+    let all:Vec<str>=["-w","0"]
+    for arg in args { all.push(arg.clone()) }
+    all
 }
 
 priv fn shortcut_arg(arg: str, item: Shortcut, folder: str, path: str, distro: str, windows: bool) -> str {
@@ -412,13 +458,22 @@ priv fn shortcut_arg(arg: str, item: Shortcut, folder: str, path: str, distro: s
         else if distro!="" && arg=="{distro}" { distro.clone() }
         else { expand_arg(arg,app_path(folder,windows,item.wsl),app_path(path,windows,item.wsl)) }
     // Windows Terminal splits unescaped semicolons even inside a quoted argument.
-    if windows && !item.wsl && std.text.ascii_lower_str(leaf(item.exe.replace("\\","/")))=="wt.exe" {
+    if windows && !item.wsl && windows_terminal(item.exe) {
         return value.replace(";",r"\;")
     }
     value
 }
 
-priv fn run_shortcut(mut a: App, item: Shortcut) needs { Native } {
+priv fn run_shortcut(mut a: App, action: Shortcut) needs { Native } {
+    let item=action.clone()
+    let builtin=item.exe==""
+    if builtin && item.command=="edit-file" {
+        item.exe=a.settings.editor.clone()
+        item.args=editor_args(a.settings.editor_args)
+    } else if builtin && item.command=="terminal" {
+        item.exe=a.settings.terminal.clone()
+        item.args=a.settings.terminal_args.clone()
+    }
     let pane=a.panes[a.focus]
     let target=target_type(pane)
     let folder=pane.path.clone()
@@ -430,11 +485,7 @@ priv fn run_shortcut(mut a: App, item: Shortcut) needs { Native } {
     let path=if item.command=="terminal" && target!="folder" { folder.clone() } else { current(pane) }
     if item.exe=="" {
         if item.command is "compress" | "decompress" { do_file(mut a,item.command,"");return }
-        let native=app_path(path,a.windows,false)
-        if item.command=="edit-file" && a.settings.editor!="" {
-            let _=Native.send("arg",native)
-            let _=Native.send("launch",a.settings.editor)
-        } else { let _=Native.send(item.command,native) }
+        let _=Native.send(item.command,app_path(path,a.windows,false))
         return
     }
     let count=Native.picks(a.focus)
@@ -457,8 +508,13 @@ priv fn run_shortcut(mut a: App, item: Shortcut) needs { Native } {
     }
     let program=if item.wsl { get("wsl-exe") } else { item.exe.clone() }
     if program=="" { reject(mut a,"Cannot locate wsl.exe");return }
+    if a.windows && item.command=="terminal" && windows_terminal(program) { args=tab_args(args) }
     for value in args { let _=Native.send("arg",value) }
-    let _=Native.send("launch",program)
+    if item.command=="terminal" && !item.wsl {
+        // Without a placeholder the host adds the terminal's own folder option.
+        let _=Native.send("program",program)
+        let _=Native.send(if builtin && !has_target(item.args) {"terminal"} else {"terminal-custom"},app_path(path,a.windows,false))
+    } else { let _=Native.send("launch",program) }
 }
 
 priv fn refresh_all(mut a: App, clear: bool) needs { Native } {
@@ -513,7 +569,7 @@ priv fn action(mut a: App, line: str) needs { Native } {
     else if cmd=="edit-document" {
         if target_type(a.panes[id])=="file" { open_document(mut a,"markdown",dest) }
         else { reject(mut a,"Select one text file") }
-    } else if cmd is "save" | "save-as" | "export" {
+    } else if cmd is "save" | "save-as" | "export" | "export-transparent" {
         if kind!="" { save_document(mut a,cmd,arg,"") }
     } else if cmd=="close" && kind!="" { request_close(mut a,false) }
     else if searchable(cmd) || cmd is "context" | "path" {
@@ -561,8 +617,7 @@ priv fn action(mut a: App, line: str) needs { Native } {
     } else if cmd == "filter" && arg!="" {
         change_filter(mut a.panes[id],editor(arg,false),a.home,hidden,false)
     } else if cmd == "filter" {
-        a.panes[id].query_history=EditHistory {}
-        filter(mut a.panes[id],Edit {},a.home,hidden)
+        close_filter(mut a)
     }
     else if cmd is "select" | "toggle" | "extend" {
         let pos = Native.index(id,arg)
@@ -602,6 +657,14 @@ priv fn action(mut a: App, line: str) needs { Native } {
         do_file(mut a,cmd,arg)
     } else if cmd == "cancel" { let _ = Native.send("cancel","") }
     else if cmd == "config" {
+        if a.settings.editor!="" {
+            let file=normalize(get("config"),a.windows)
+            let item=Shortcut {name:"",icon:"",exe:a.settings.editor.clone(),args:editor_args(a.settings.editor_args),targets:[]}
+            for part in item.args {
+                let value=if part=="{paths}" {"{path}"} else {part.clone()}
+                let _=Native.send("arg",shortcut_arg(value,item,parent(file),file,"",a.windows))
+            }
+        }
         if !Native.send("config",a.settings.editor) { reject(mut a,"Could not start the text editor") }
     }
     else if cmd == "action" {
@@ -688,7 +751,7 @@ test "quick actions can be removed, reordered and scoped without changing custom
     assert quick_matches(cfg.quick[0],"file","Ubuntu",true)
     assert !quick_matches(cfg.quick[0],"file","Ubuntu",false)
     let shell=cfg.quick[1]
-    assert quick_choice(shell,1,"").cmd=="quick 1"
+    assert quick_choice(shell,1,cfg).cmd=="quick 1"
     assert quick_matches(shell,"folder","Ubuntu",false) && !quick_matches(shell,"folder","",false)
     assert quick_matches(cfg.quick[2],"file","",false) && !quick_matches(cfg.quick[2],"file","Ubuntu",false)
     assert quick_matches(cfg.quick[2],"folder","",false) && quick_matches(cfg.quick[2],"current","",false)
@@ -698,4 +761,20 @@ test "quick actions can be removed, reordered and scoped without changing custom
     assert shortcut_arg("{linuxPath}",shell,dir,path,"Ubuntu",true)==r"/home/sam/My\; site"
     assert shortcut_arg("{distro}",shell,dir,path,"Ubuntu",true)=="Ubuntu"
     assert shortcut_arg("{wslUri}",shell,dir,path,"Ubuntu",true)=="vscode-remote://wsl+Ubuntu/home/sam/My%3B%20site"
+}
+
+test "editor and terminal settings accept arguments and reuse a terminal window" {
+    let .Ok(cfg)=try parse_settings(r#"{"editor":"kate","editorArguments":["--new"],"terminal":"C:/Apps/WT.exe",
+        "terminalArguments":["-p","Dev"],"quickActions":[{"name":"T","command":"terminal"},{"name":"E","command":"edit-file"}]}"#) else { assert false;return }
+    assert editor_args(cfg.editor_args)==["--new","{path}"]
+    assert editor_args([])==["{path}"]
+    assert editor_args(["--at={path}","-x"])==["--at={path}","-x"]
+    assert cfg.terminal_args==["-p","Dev"] && !has_target(cfg.terminal_args)
+    assert quick_choice(cfg.quick[0],0,cfg).icon=="C:/Apps/WT.exe" && quick_choice(cfg.quick[1],1,cfg).icon=="kate"
+    assert windows_terminal(cfg.terminal) && windows_terminal("wt") && !windows_terminal("C:/wt.exe/pwsh.exe")
+    assert tab_args(["new-tab","wsl.exe"])==["-w","0","new-tab","wsl.exe"]
+    assert tab_args(["-w","new","new-tab"])==["-w","new","new-tab"]
+    let .Ok(plain)=try parse_settings("{}") else { assert false;return }
+    assert plain.terminal=="" && plain.terminal_args.is_empty() && plain.editor_args.is_empty()
+    assert !((try parse_settings(r#"{"terminalArguments":"-p"}"#)) is .Ok(_))
 }

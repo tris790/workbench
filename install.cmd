@@ -1,16 +1,13 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-if not defined MSYS2_ROOT set "MSYS2_ROOT=C:\msys64"
-if not exist "%MSYS2_ROOT%\usr\bin\bash.exe" (
-    winget install --exact --id MSYS2.MSYS2 --source winget
-    if errorlevel 1 exit /b 1
-)
-if not exist "%MSYS2_ROOT%\usr\bin\bash.exe" (
-    echo Set MSYS2_ROOT to your MSYS2 installation folder.
+wsl.exe --exec bash -c "exit 0" >nul 2>&1
+if errorlevel 1 (
+    echo Building needs WSL with a Linux distribution such as Ubuntu 24.04.
+    echo Run "wsl --install", or use the prebuilt workbench-windows-x64.zip instead.
     exit /b 1
 )
-set "MSYSTEM=UCRT64"
-set "CHERE_INVOKING=1"
-"%MSYS2_ROOT%\usr\bin\bash.exe" -lc "bash ./install.sh"
+wsl.exe --exec bash ./build-windows.sh
+if errorlevel 1 exit /b 1
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\windows\install.ps1" "%~dp0build-windows"
 exit /b %errorlevel%

@@ -11,7 +11,7 @@
 typedef struct {
     SDL_Thread *thread;
     atomic_bool done;
-    bool load, export;
+    bool load, export, transparent;
     char *path, *expected, *etag;
     void *data;
     size_t size;
@@ -107,7 +107,8 @@ static void read_document(DocumentJob *job, GFile *file) {
 static void write_document(DocumentJob *job, GFile *file) {
     GError **error = &job->error;
     if (job->canvas) {
-        job->data = job->export ? canvas_png(job->canvas, &job->size) : canvas_save(job->canvas, &job->size);
+        job->data = job->export ? canvas_png(job->canvas, job->transparent, &job->size)
+                                : canvas_save(job->canvas, &job->size);
         if (!job->data) {
             g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, SDL_GetError());
             return;
@@ -161,7 +162,8 @@ static bool start_io(Document *doc, SLICE(op), SLICE(path)) {
     atomic_init(&job->done, false);
     job->path = copy_str(path, path_len);
     job->load = IS(op, "load");
-    job->export = IS(op, "export");
+    job->transparent = IS(op, "export-transparent");
+    job->export = job->transparent || IS(op, "export");
     if (IS(op, "save"))
         job->expected = g_strdup(doc->etag);
     if (doc->canvas)
@@ -201,6 +203,7 @@ static bool finish_io(Document *doc) {
                 canvas_free(doc->canvas);
                 doc->canvas = job->canvas;
                 job->canvas = NULL;
+                canvas_use_pen(doc->canvas);
             } else {
                 markdown_free(doc->markdown);
                 doc->markdown = job->markdown;
@@ -241,9 +244,11 @@ bool host_document(uint64_t id, SLICE(op), SLICE(path)) {
     if (IS(op, "canvas") || IS(op, "markdown")) {
         if (doc->canvas || doc->markdown)
             return false;
-        if (IS(op, "canvas"))
+        if (IS(op, "canvas")) {
             doc->canvas = canvas_new();
-        else {
+            if (doc->canvas)
+                canvas_use_pen(doc->canvas);
+        } else {
             doc->markdown = markdown_new();
             char *name = copy_str(path, path_len);
             if (name && doc->markdown)
@@ -254,11 +259,17 @@ bool host_document(uint64_t id, SLICE(op), SLICE(path)) {
     }
     if (!doc->canvas && !doc->markdown)
         return false;
+    if (IS(op, "backdrop")) {
+        if (doc->canvas)
+            canvas_use_paper(doc->canvas);
+        return true;
+    }
     if (IS(op, "dirty"))
         return doc->canvas ? canvas_dirty(doc->canvas) : markdown_dirty(doc->markdown);
     if (IS(op, "busy"))
         return doc->job || (doc->canvas ? canvas_busy(doc->canvas) : markdown_busy(doc->markdown));
-    if (!IS(op, "load") && !IS(op, "save") && !IS(op, "save-as") && !(IS(op, "export") && doc->canvas))
+    bool export = doc->canvas && (IS(op, "export") || IS(op, "export-transparent"));
+    if (!IS(op, "load") && !IS(op, "save") && !IS(op, "save-as") && !export)
         return fail_document(doc, "Unknown document operation");
     return path_len && !memchr(path, 0, path_len) && start_io(doc, op, op_len, path, path_len);
 }

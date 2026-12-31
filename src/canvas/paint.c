@@ -74,15 +74,24 @@ Box board_bounds(const Canvas *c) {
     return (Box){lo.x, lo.y, fmax(hi.x - lo.x, 1e-12), fmax(hi.y - lo.y, 1e-12)};
 }
 
-static void background(cairo_t *cr, View v, bool grid) {
-    color(cr, 0x191b29, 1);
+// Shown behind transparent boards and in their opaque exports.
+enum { BACKDROP = 0x191b29 };
+
+static void background(cairo_t *cr, View v, bool grid, Uint32 paper) {
+    Uint32 rgb = paper ? paper & 0xffffff : BACKDROP;
+    color(cr, rgb, 1);
     cairo_paint(cr);
     if (!grid)
         return;
     double step = 24 * exp2(log2(v.zoom) - floor(log2(v.zoom)));
     double x = fmod(v.width * .5 - fmod(v.center.x, step / v.zoom) * v.zoom, step);
     double y = fmod(v.height * .5 - fmod(v.center.y, step / v.zoom) * v.zoom, step);
-    color(cr, 0x414760, .82);
+    // Keep the dots visible but quiet on any background.
+    double light = (.3 * (rgb >> 16) + .59 * (rgb >> 8 & 255) + .11 * (rgb & 255)) / 255;
+    if (!paper)
+        color(cr, 0x414760, .82);
+    else
+        color(cr, light > .5 ? 0 : 0xffffff, .2);
     for (double j = y; j < v.height; j += step)
         for (double i = x; i < v.width; i += step)
             cairo_rectangle(cr, round(i) - .5, round(j) - .5, 1.5, 1.5);
@@ -293,7 +302,7 @@ static void ellipse(Path *path, Point a, Point b) {
     cairo_close_path(path->cr);
 }
 
-static void photo(cairo_t *cr, const Shape *s, Point a, Point b) {
+static void photo(cairo_t *cr, const Shape *s, Point a, Point b, double opacity) {
     cairo_surface_t *image = s->data->image;
     double w = b.x - a.x, h = b.y - a.y;
     if (w < .25 || h < .25)
@@ -316,30 +325,36 @@ static void photo(cairo_t *cr, const Shape *s, Point a, Point b) {
     cairo_pattern_destroy(pattern);
     double x = fmax(a.x, -1), y = fmax(a.y, -1);
     cairo_rectangle(cr, x, y, fmin(b.x, 50000) - x, fmin(b.y, 50000) - y);
-    cairo_fill(cr);
+    if (opacity == 1) {
+        cairo_fill(cr);
+        return;
+    }
+    cairo_save(cr);
+    cairo_clip(cr);
+    cairo_paint_with_alpha(cr, opacity);
+    cairo_restore(cr);
 }
 
-static void shape(cairo_t *cr, View v, const Shape *s) {
+// Strokes beyond this width are composed from several fills.
+enum { WIDE_STROKE = 8192 };
+
+static void draw_shape(cairo_t *cr, View v, const Shape *s, double opacity) {
     Point a = project(v, s->a), b = project(v, s->b);
-    double pad = padding(s) * v.zoom + 2;
-    if (fmax(a.x, b.x) < -pad || fmax(a.y, b.y) < -pad || fmin(a.x, b.x) > v.width + pad ||
-        fmin(a.y, b.y) > v.height + pad)
-        return;
     double width = fmax(s->weight * v.zoom, .65);
     Path path = {.cr = cr,
                  .clip = 65536,
                  .center = {v.width * .5, v.height * .5},
                  .reach = hypot(v.width, v.height) * .5 + 2};
-    color(cr, s->color, 1);
+    color(cr, s->color, opacity);
     if (s->kind == PHOTO) {
-        photo(cr, s, a, b);
+        photo(cr, s, a, b, opacity);
         return;
     }
     if (s->kind == LABEL) {
         outline(&path, s, a, b);
         return;
     }
-    if (width > 8192)
+    if (width > WIDE_STROKE)
         path.radius = width * .5;
     else
         cairo_set_line_width(cr, width);
@@ -353,12 +368,12 @@ static void shape(cairo_t *cr, View v, const Shape *s) {
             } else
                 ellipse(&fill, a, b);
             if (s->filled) {
-                color(cr, s->color, .27);
+                color(cr, s->color, .27 * opacity);
                 if (path.radius)
                     cairo_fill(cr);
                 else
                     cairo_fill_preserve(cr);
-                color(cr, s->color, 1);
+                color(cr, s->color, opacity);
             }
         }
         if (path.radius) {
@@ -405,18 +420,51 @@ static void shape(cairo_t *cr, View v, const Shape *s) {
         Box text = label_rect(s, v);
         if (text.w < .25 || text.h < .25)
             return;
-        color(cr, text_color(s), 1);
+        color(cr, text_color(s), opacity);
         Path glyphs = {.cr = cr, .clip = path.clip};
         outline(&glyphs, s, (Point){text.x, text.y}, (Point){text.x + text.w, text.y + text.h});
     }
 }
 
-static bool render(Canvas *c, cairo_surface_t *image, View v, double density, bool export) {
+static void shape(cairo_t *cr, View v, const Shape *s) {
+    Point a = project(v, s->a), b = project(v, s->b);
+    double pad = padding(s) * v.zoom + 2;
+    double x0 = fmin(a.x, b.x) - pad, x1 = fmax(a.x, b.x) + pad;
+    double y0 = fmin(a.y, b.y) - pad, y1 = fmax(a.y, b.y) + pad;
+    if (x1 < 0 || y1 < 0 || x0 > v.width || y0 > v.height)
+        return;
+    double opacity = 1 - s->clear / 100.;
+    bool layered = s->kind != PHOTO && s->kind != LABEL &&
+                   ((label_container(s) && (s->filled || s->data)) || s->weight * v.zoom > WIDE_STROKE);
+    if (!s->clear || !layered) {
+        draw_shape(cr, v, s, opacity);
+        return;
+    }
+    // Fade overlapping fills, outlines and text as one object. The clip
+    // keeps the intermediate layer no larger than its visible part.
+    x0 = fmax(-2, floor(x0));
+    y0 = fmax(-2, floor(y0));
+    x1 = fmin(v.width + 2, ceil(x1));
+    y1 = fmin(v.height + 2, ceil(y1));
+    cairo_save(cr);
+    cairo_rectangle(cr, x0, y0, x1 - x0, y1 - y0);
+    cairo_clip(cr);
+    cairo_push_group(cr);
+    draw_shape(cr, v, s, 1);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, opacity);
+    cairo_restore(cr);
+}
+
+typedef enum { GRID, PLAIN, TRANSPARENT } Backdrop;
+
+static bool render(Canvas *c, cairo_surface_t *image, View v, double density, Backdrop backdrop) {
     cairo_t *cr = cairo_create(image);
     cairo_scale(cr, density, density);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-    background(cr, v, !export);
+    if (backdrop != TRANSPARENT)
+        background(cr, v, backdrop == GRID, c->paper);
     int skip = 0;
     for (int i = 0; i < c->count; ++i) {
         if (transforming(c) && skip < c->moving && moving_items(c)[skip] == i) {
@@ -444,7 +492,7 @@ static View content_view(const Canvas *c, int limit) {
                   {b.x + b.w * .5, b.y + b.h * .5}};
 }
 
-void *board_png(Canvas *c, int limit, size_t *size) {
+void *board_png(Canvas *c, int limit, bool transparent, size_t *size) {
     *size = 0;
     board_finish(c);
     if (!c->count) {
@@ -452,17 +500,19 @@ void *board_png(Canvas *c, int limit, size_t *size) {
         return NULL;
     }
     View v = content_view(c, limit);
-    cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, v.width, v.height);
+    // A new surface starts fully transparent.
+    cairo_surface_t *image =
+        cairo_image_surface_create(transparent ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_RGB24, v.width, v.height);
     void *png = NULL;
-    if (render(c, image, v, 1, true))
+    if (render(c, image, v, 1, transparent ? TRANSPARENT : PLAIN))
         png = board_encode(image, size);
     else
         SDL_SetError("Could not render canvas");
     cairo_surface_destroy(image);
     return png;
 }
-void *canvas_png(Canvas *c, size_t *size) {
-    return board_png(c, 4160, size);
+void *canvas_png(Canvas *c, bool transparent, size_t *size) {
+    return board_png(c, 4160, transparent, size);
 }
 
 SDL_Surface *canvas_preview(const void *data, size_t size) {
@@ -476,7 +526,7 @@ SDL_Surface *canvas_preview(const void *data, size_t size) {
         if (bitmap) {
             cairo_surface_t *image = cairo_image_surface_create_for_data(bitmap->pixels, CAIRO_FORMAT_ARGB32,
                                                                          v.width, v.height, bitmap->pitch);
-            bool ok = render(c, image, v, 1, true);
+            bool ok = render(c, image, v, 1, PLAIN);
             cairo_surface_destroy(image);
             if (!ok) {
                 SDL_DestroySurface(bitmap);
@@ -586,34 +636,29 @@ static void selection(Canvas *c, Rect b, bool focused) {
     }
     if (marquee && c->picked <= INDIVIDUAL_OUTLINES)
         return;
-    Point z;
     if (c->picked == 1) {
         Shape s = board_transformed(c, c->picks[0]);
-        z = project(v, s.b);
         if (s.kind == ARROW) {
             port_dot(b, project(v, s.a), board_local_link(c->items, NULL, c->count, s.from, 0) != 0, false);
-            port_dot(b, z, board_local_link(c->items, NULL, c->count, s.to, 0) != 0, false);
+            port_dot(b, project(v, s.b), board_local_link(c->items, NULL, c->count, s.to, 0) != 0, false);
             return;
         }
     } else {
-        Box frame = c->frame;
-        Point a = {frame.x, frame.y};
-        if (c->action == MOVE) {
-            a.x += c->end.x - c->start.x;
-            a.y += c->end.y - c->start.y;
-        }
-        double ratio = c->action == RESIZE ? c->ratio : 1;
-        z = project(v, (Point){a.x + frame.w * ratio, a.y + frame.h * ratio});
+        Box frame = board_frame(c);
         SDL_SetRenderDrawColor(renderer, 139, 180, 255, 245);
-        outline_box(b, project(v, a), z, 7, false);
-        z.x += 7;
-        z.y += 7;
+        outline_box(b, project(v, (Point){frame.x, frame.y}),
+                    project(v, (Point){frame.x + frame.w, frame.y + frame.h}), 7, false);
     }
     if (marquee)
         return;
-    if (z.x >= -5 && z.x <= b.w + 5 && z.y >= -5 && z.y <= b.h + 5) {
-        host_fill(&(Rect){b.x + z.x - 5, b.y + z.y - 5, 10, 10}, 0x8bb4ff);
-        host_fill(&(Rect){b.x + z.x - 3, b.y + z.y - 3, 6, 6}, 0x191b29);
+    for (int corner = 0; corner < 4; ++corner) {
+        if (!board_has_corner(c, corner))
+            continue;
+        Point z = project(v, board_corner(c, corner));
+        if (z.x >= -5 && z.x <= b.w + 5 && z.y >= -5 && z.y <= b.h + 5) {
+            host_fill(&(Rect){b.x + z.x - 5, b.y + z.y - 5, 10, 10}, 0x8bb4ff);
+            host_fill(&(Rect){b.x + z.x - 3, b.y + z.y - 3, 6, 6}, 0x191b29);
+        }
     }
 }
 
@@ -762,7 +807,7 @@ void canvas_draw(Canvas *c, Rect area, bool focused) {
         if (SDL_LockTexture(c->scene, NULL, &pixels, &pitch)) {
             cairo_surface_t *image =
                 cairo_image_surface_create_for_data(pixels, CAIRO_FORMAT_RGB24, w, h, pitch);
-            c->redraw = !render(c, image, viewport(c), scale, false);
+            c->redraw = !render(c, image, viewport(c), scale, GRID);
             cairo_surface_destroy(image);
             SDL_UnlockTexture(c->scene);
         }
@@ -775,8 +820,11 @@ void canvas_draw(Canvas *c, Rect area, bool focused) {
     draft_layer(c, b, w, h);
     selection(c, b, focused);
     if (focused)
+        board_plot_draw(c, b);
+    if (focused)
         ports(c, b);
     SDL_SetRenderClipRect(renderer, &(SDL_Rect){area.x, area.y, area.w, area.h});
     board_controls(c, area);
+    board_menu_draw(c, area);
     SDL_SetRenderClipRect(renderer, clipped_before ? &old : NULL);
 }

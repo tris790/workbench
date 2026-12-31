@@ -152,7 +152,7 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
         if a.mode=="" { a.panes[id].query_history=EditHistory {} }
         if a.drag!="" { end_drag(mut a) }
         else if a.mode!="" { dismiss(mut a) }
-        else if a.panes[id].query.text!="" { filter(mut a.panes[id],Edit {},a.home,a.settings.hidden) }
+        else if a.panes[id].query.text!="" { close_filter(mut a) }
         else if a.preview { action(mut a,"preview off") }
         else { action(mut a,"clear") }
         return
@@ -169,6 +169,7 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
             if a.mode=="context" { return }
         }
         if confirming(a.mode) { return }
+        if a.mode=="export" && (key is "Tab" | "Shift+Tab") { step_choice(mut a,key=="Shift+Tab");return }
         let cmd=a.keys.get(key) ?? ""
         if cmd is "undo" | "redo" {
             a.edit=recall_edit(mut a.edit_history,a.edit,cmd=="redo")
@@ -577,7 +578,45 @@ priv fn wheel(mut a: App,e: Input) needs { Native } {
     }
 }
 
+priv const TIP_DELAY: u64 = 400
+
+// Resting on a row reveals its full name. Leaving it or any other input hides it.
+priv fn reset_tip(mut a: App, kind: i32, e: Input) needs { Native } {
+    if !((kind>=3 && kind<=10) || kind==13) { return }
+    let hit=hover(a,e)
+    if kind==6 && hit==hover(a,a.mouse) { return }
+    if a.tip { a.tip=false;a.dirty=true }
+    a.tip_at=if (kind is 6 | 10) && hit.pane>=0 && hit.item>=0 { Native.now()+TIP_DELAY } else { 0 }
+}
+
+// The middle button closes from any title bar and pans inside a canvas.
+priv fn middle_down(mut a: App, e: Input) needs { Native } {
+    if a.preview && inside(a.preview_box,e.x,e.y) {
+        if e.y<a.preview_box.y+BAR_HEIGHT { action(mut a,"preview off") }
+        return
+    }
+    let found=std.u64.MAX
+    for i in a.order { if inside(a.panes[i].box,e.x,e.y) { found=i } }
+    if found==std.u64.MAX { return }
+    let b=a.panes[found].box
+    if e.y<b.y+BAR_HEIGHT {
+        if a.panes[found].document!="" { discard_document(mut a,found) }
+        else if a.order.len()>1 {
+            let focus=a.focus
+            focus_pane(mut a,found)
+            action(mut a,"close")
+            if focus!=found { focus_pane(mut a,focus) }
+        }
+    } else if a.panes[found].document=="canvas" && inside(document_area(b),e.x,e.y) {
+        focus_pane(mut a,found)
+        a.drag_source=found
+        a.drag="document"
+        let _=document_event(a.panes[found],20,e,"")
+    }
+}
+
 priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
+    reset_tip(mut a,kind,e)
     if kind==1 || kind==19 {
         if kind==19 { remember_window(mut a,e.x,e.y,Native.now()) }
         layout(mut a)
@@ -595,18 +634,7 @@ priv fn dispatch(mut a: App, kind: i32, e: Input) needs { Native } {
         if document_event(a.panes[a.focus],kind,e,get("event")) { a.dirty=true }
     }
     else if kind==5 { a.composition=get("event");a.dirty=true }
-    else if kind==20 && a.mode=="" && a.drag=="" && !(a.preview && inside(a.preview_box,e.x,e.y)) {
-        let found=std.u64.MAX
-        for i in a.order {
-            if a.panes[i].document=="canvas" && inside(document_area(a.panes[i].box),e.x,e.y) { found=i }
-        }
-        if found!=std.u64.MAX {
-            focus_pane(mut a,found)
-            a.drag_source=found
-            a.drag="document"
-            let _=document_event(a.panes[found],kind,e,"")
-        }
-    }
+    else if kind==20 && a.mode=="" && a.drag=="" { middle_down(mut a,e) }
     else if kind==6 { motion(mut a,e) }
     else if kind==7 || kind==9 { mouse_down(mut a,e,kind==9) }
     else if (kind==8 || kind==21) && a.drag=="document" {

@@ -174,16 +174,18 @@ bool needs_shaping(const char *s, size_t n, const Uint8 *cells, int style) {
     return false;
 }
 
-static void label(const char *s, size_t n, float x, float y, float width, int style, uint32_t c,
+// Returns whether the text was cut short with an ellipsis.
+static bool label(const char *s, size_t n, float x, float y, float width, int style, uint32_t c,
                   const uint32_t *marks, uint32_t hits, const Rect *active) {
     int room = (int)((width + 0.5f) / ADVANCE);
     if (room <= 0 || !n)
-        return;
+        return n > 0;
     Uint8 local[512], *cells = n <= sizeof local ? local : SDL_malloc(n);
     if (!cells)
-        return;
+        return false;
     int count = (int)text_cells(s, n, cells);
-    if (count > room) {
+    bool cut = count > room;
+    if (cut) {
         size_t end = 0;
         count = 0;
         while (end < n && count + cells[end] < room)
@@ -217,6 +219,7 @@ static void label(const char *s, size_t n, float x, float y, float width, int st
     }
     if (cells != local)
         SDL_free(cells);
+    return cut;
 }
 void host_text(SLICE(s), int x, int y, int w, int style, uint32_t rgb) {
     label((const char *)s, s_len, x, y - font_height * 0.5f, w, style, rgb, NULL, 0, NULL);
@@ -453,7 +456,7 @@ static void right(const char *s, int *x, float y, int w, uint32_t c) {
     draw_text(s, *x - n, y, n, REGULAR, c);
     *x -= w + COLUMN_GAP;
 }
-void host_row(uint64_t id, int i, const Rect *b, int flags) {
+bool host_row(uint64_t id, int i, const Rect *b, int flags) {
     rows_drawn = true;
     Listing *l = &listings[id];
     Entry entry = browser_entry(l->browser, i);
@@ -511,8 +514,8 @@ void host_row(uint64_t id, int i, const Rect *b, int flags) {
     if (*l->query)
         hits = wb_marks((const uint8_t *)l->query, strlen(l->query), (const uint8_t *)entry.label, n,
                         marks, SDL_arraysize(marks));
-    label(entry.label, n, name_x, text_y, r - name_x, REGULAR, active ? 0x151e32 : 0xd9ddef, marks, hits,
-          active ? b : NULL);
+    return label(entry.label, n, name_x, text_y, r - name_x, REGULAR, active ? 0x151e32 : 0xd9ddef, marks,
+                 hits, active ? b : NULL);
 }
 void host_visual(const Rect *b, const Input *mouse, bool scrubbing) {
     preview_draw((SDL_FRect){b->x, b->y, b->w, b->h}, (SDL_FPoint){mouse->x, mouse->y}, scrubbing);

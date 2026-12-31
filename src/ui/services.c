@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "canvas/canvas.h"
 #include "core/filetypes.h"
 #include "platform/system.h"
 #include "preview/preview.h"
@@ -173,7 +174,7 @@ static int SDLCALL monitor(void *unused) {
         publish(NOTICE, SDL_strdup("Could not create config.json · check the configuration folder"));
     SDL_PathInfo layout_info;
     if (SDL_GetPathInfo(layout_path, &layout_info) && layout_info.type == SDL_PATHTYPE_FILE &&
-        layout_info.size <= 16384)
+        layout_info.size <= 262144)
         initial_layout = load_json(layout_path);
     // Resolve redirected/localized folders off the UI thread, before the first config event.
     downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
@@ -360,27 +361,11 @@ int service_event(SDL_Event *e) {
     }
     return 0;
 }
-static int SDLCALL edit_config(void *data) {
-    const char *editor = data;
-    char error[1024] = {0};
-    const char *args[] = {config_path};
-    bool ok = false;
-    if (!ensure_config())
-        SDL_snprintf(error, sizeof error, "Could not create %s", config_path);
-    else if (*editor)
-        ok = launch(editor, args, 1, error, sizeof error);
-    else
-        ok = open_text_editor(config_path, error, sizeof error);
-    SDL_free(data);
-    publish(EDITOR_STARTED, ok ? NULL : SDL_strdup(*error ? error : "Could not open text editor"));
-    return 0;
-}
-
 typedef struct {
-    char *exe, **args;
+    char *exe, *program, **args; // The program applies to terminals.
     int n;
     enum { PROGRAM, DEFAULT_APP, TERMINAL, EDIT_FILE, PICKER } kind;
-    bool failed;
+    bool custom, failed;
 } Launch;
 static Launch pending;
 static void clear_launch(Launch *cmd) {
@@ -388,7 +373,24 @@ static void clear_launch(Launch *cmd) {
         SDL_free(cmd->args[i]);
     SDL_free(cmd->args);
     SDL_free(cmd->exe);
+    SDL_free(cmd->program);
     *cmd = (Launch){0};
+}
+
+static int SDLCALL edit_config(void *data) {
+    Launch *cmd = data;
+    char error[1024] = {0};
+    bool ok = false;
+    if (!ensure_config())
+        SDL_snprintf(error, sizeof error, "Could not create %s", config_path);
+    else if (*cmd->exe)
+        ok = launch(cmd->exe, (const char **)cmd->args, cmd->n, error, sizeof error);
+    else
+        ok = open_text_editor(config_path, error, sizeof error);
+    clear_launch(cmd);
+    SDL_free(cmd);
+    publish(EDITOR_STARTED, ok ? NULL : SDL_strdup(*error ? error : "Could not open text editor"));
+    return 0;
 }
 
 static bool launch_app(Launch *cmd, char *error, int capacity) {
@@ -398,7 +400,8 @@ static bool launch_app(Launch *cmd, char *error, int capacity) {
     case DEFAULT_APP:
         return open_default(cmd->exe, error, capacity);
     case TERMINAL:
-        return open_terminal(cmd->exe, error, capacity);
+        return open_terminal(cmd->exe, cmd->program ? cmd->program : "", (const char **)cmd->args, cmd->n,
+                             cmd->custom, error, capacity);
     case EDIT_FILE:
         return open_text_editor(cmd->exe, error, capacity);
 #ifdef _WIN32
@@ -481,7 +484,10 @@ uint64_t host_read(SLICE(key), uint64_t id, int index, uint8_t *out, size_t capa
         v = task_restored();
     else if (IS(key, "layout") && config_ready)
         v = initial_layout;
-    else if (IS(key, "defaults") && config_ready)
+    else if (IS(key, "canvas-style")) {
+        canvas_style(space, sizeof space);
+        v = space;
+    } else if (IS(key, "defaults") && config_ready)
         v = defaults;
     else if (IS(key, "settings"))
         v = settings;
@@ -568,7 +574,9 @@ bool host_send(SLICE(key), SLICE(value)) {
         ok = s && SDL_sscanf(s, "%d %d", &w, &h) == 2 && SDL_SetWindowSize(window, w, h);
         if (ok)
             center_window(w, h);
-    } else if (IS(key, "clipboard"))
+    } else if (IS(key, "canvas-style"))
+        ok = s && canvas_set_style(s);
+    else if (IS(key, "clipboard"))
         ok = SDL_SetClipboardText(s);
     else if (IS(key, "preview"))
         preview_select(s);
@@ -585,15 +593,31 @@ bool host_send(SLICE(key), SLICE(value)) {
         pending.args = args;
         pending.args[pending.n++] = s;
         return true;
+    } else if (IS(key, "program")) {
+        SDL_free(pending.program);
+        pending.program = s;
+        if (!s) pending.failed = true;
+        return s != NULL;
     } else if (IS(key, "config")) {
-        if (!opening_editor && s && start(edit_config, "editor", s)) {
-            opening_editor = true;
-            return true;
-        }
-        ok = opening_editor;
+        pending.exe = s;
+        Launch *cmd = !opening_editor && !pending.failed && s ? SDL_malloc(sizeof(*cmd)) : NULL;
+        if (cmd) {
+            *cmd = pending;
+            pending = (Launch){0};
+            opening_editor = start(edit_config, "editor", cmd);
+            if (!opening_editor) {
+                clear_launch(cmd);
+                SDL_free(cmd);
+            }
+        } else clear_launch(&pending);
+        return opening_editor;
     } else {
         if (IS(key, "open")) pending.kind = DEFAULT_APP;
         else if (IS(key, "terminal")) pending.kind = TERMINAL;
+        else if (IS(key, "terminal-custom")) {
+            pending.kind = TERMINAL;
+            pending.custom = true;
+        }
         else if (IS(key, "edit-file")) pending.kind = EDIT_FILE;
         else if (IS(key, "open-with")) pending.kind = PICKER;
         else if (IS(key, "launch")) pending.kind = PROGRAM;

@@ -165,7 +165,7 @@ Shape board_transformed(const Canvas *c, int index) {
         if (c->action == MOVE) {
             s = board_geometry(c, index);
             s.from = s.to = 0;
-        } else if (c->drag_tail) {
+        } else if (c->corner) {
             s.a = c->end;
             s.from = board_snap_point(c, &s.a);
         } else {

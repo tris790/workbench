@@ -31,34 +31,31 @@ int md_line(Markdown *m, int pos) {
     return lo;
 }
 
+// Info strings may carry more than a name, such as rust,ignore or js{1,3}.
 static int language(const char *s, int n) {
-    char lang[24];
-    int i = 0;
     while (n && g_ascii_isspace(*s)) {
         s++;
         n--;
     }
-    while (i < n && i < (int)sizeof(lang) - 1 && !g_ascii_isspace(s[i])) {
-        lang[i] = s[i];
-        i++;
-    }
-    lang[i] = 0;
-    if (extension_in(lang, "py python ruby rb sh bash shell zsh fish yaml yml toml r perl pl powershell"))
-        return HASH_COMMENTS;
-    if (extension_in(lang, "sql lua haskell hs"))
-        return DASH_COMMENTS;
-    if (extension_in(lang, "json text txt plaintext"))
-        return NO_COMMENTS;
-    return DEFAULT_LANG;
+    int end = 0;
+    while (end < n && !g_ascii_isspace(s[end]) && !strchr(",{:", s[end]))
+        end++;
+    int found = syntax_find(s, end);
+    return found < 0 ? SYNTAX_GENERIC : found;
 }
 
 // The signed fence length tracks both kinds of delimiters. A change to a
 // fence can affect later lines, but prose edits normally stop on this line.
-static void classify(Markdown *m, int i) {
+static void find_fence(Markdown *m, int i) {
     Line *line = line_at(m, i);
+    if (m->code) {
+        line->block = CODE;
+        line->language = m->syntax;
+        return;
+    }
     Line prev = i ? *line_at(m, i - 1) : (Line){0};
     int fence = prev.fence;
-    line->language = fence ? prev.language : DEFAULT_LANG;
+    line->language = fence ? prev.language : SYNTAX_GENERIC;
     line->block = fence ? CODE : PLAIN;
     line->fence = fence;
     const char *p = m->text->str + line->start, *end = m->text->str + end_of(m, i);
@@ -84,6 +81,18 @@ static void classify(Markdown *m, int i) {
             line->block = CLOSE;
             line->fence = 0;
         }
+    }
+}
+
+// Code also carries an unfinished comment or string from line to line.
+static void classify(Markdown *m, int i) {
+    find_fence(m, i);
+    Line *line = line_at(m, i);
+    line->enter = line->leave = 0;
+    if (line->block == CODE) {
+        line->enter = i ? line_at(m, i - 1)->leave : 0;
+        line->leave = syntax_line(line->language, line->enter, m->text->str + line->start,
+                                  end_of(m, i) - line->start, NULL);
     }
 }
 
@@ -125,7 +134,7 @@ static void splice(Markdown *m, int a, int b, const char *s, int n, int added) {
         classify(m, i);
         Line *now = line_at(m, i);
         if (i > through && old.fence == now->fence && old.block == now->block &&
-            old.language == now->language)
+            old.language == now->language && old.enter == now->enter && old.leave == now->leave)
             break;
         through = MAX(through, i);
     }
@@ -265,6 +274,24 @@ Markdown *markdown_new(void) {
     m->mode = m->previous = SPLIT;
     m->hot = -1;
     md_reveal(m);
+    return m;
+}
+
+Markdown *markdown_viewer(const char *path, const char *text) {
+    const char *name = strrchr(path, '.');
+    name = name ? name + 1 : "";
+    bool note = extension_in(name, WB_NOTES);
+    int syntax = note ? SYNTAX_PLAIN : syntax_find(name, (int)strlen(name));
+    if (!note && (syntax < 0 || syntax == SYNTAX_PLAIN))
+        return NULL;
+    Markdown *m = markdown_new();
+    m->mode = READ;
+    m->viewer = true;
+    m->code = !note;
+    m->syntax = syntax;
+    markdown_path(m, path);
+    if (!markdown_load(m, text, strlen(text)))
+        g_clear_pointer(&m, markdown_free);
     return m;
 }
 

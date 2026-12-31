@@ -3,14 +3,16 @@
 
 const Uint32 board_colors[N_COLORS] = {0xe9edf9, 0x8bb4ff, 0x5bd6cf, 0x9bda91,
                                        0xffcf70, 0xff906b, 0xff8bae, 0xb69bf5};
-const double board_widths[] = {1.25, 2.5, 5, 10};
+const double board_widths[N_WIDTHS] = {1.25, 2.5, 5, 10};
+Style board_style = {DEFAULT_WIDTH, 0xe9edf9, 0};
 static const double min_zoom = 1e-6, max_zoom = 1e9;
 
 Canvas *canvas_new(void) {
     Canvas *c = SDL_calloc(1, sizeof *c);
     if (c)
         *c = (Canvas){.tool = PEN,
-                      .weight = 1,
+                      .weight = DEFAULT_WIDTH,
+                      .ink = board_colors[0],
                       .zoom = 1,
                       .hover = -1,
                       .candidate = -1,
@@ -19,6 +21,50 @@ Canvas *canvas_new(void) {
                       .redraw = true,
                       .restyle = true};
     return c;
+}
+
+void canvas_style(char *out, size_t capacity) {
+    char paper[16] = "transparent";
+    if (board_style.paper)
+        SDL_snprintf(paper, sizeof paper, "#%06X", board_style.paper & 0xffffff);
+    SDL_snprintf(out, capacity, "%d #%06X %s", board_style.weight + 1, board_style.ink, paper);
+}
+
+static bool read_color(const char *s, Uint32 *rgb) {
+    if (*s != '#' || strlen(s) != 7 || strspn(s + 1, "0123456789abcdefABCDEF") != 6)
+        return false;
+    *rgb = SDL_strtoul(s + 1, NULL, 16);
+    return true;
+}
+
+bool canvas_set_style(const char *text) {
+    int width;
+    char ink[8], paper[12], extra;
+    Style s = {0};
+    if (SDL_sscanf(text, "%d %7s %11s %c", &width, ink, paper, &extra) != 3 || width < 1 ||
+        width > N_WIDTHS || !read_color(ink, &s.ink))
+        return false;
+    if (strcmp(paper, "transparent")) {
+        if (!read_color(paper, &s.paper))
+            return false;
+        s.paper |= OPAQUE;
+    }
+    s.weight = width - 1;
+    board_style = s;
+    return true;
+}
+
+void canvas_use_pen(Canvas *c) {
+    c->weight = board_style.weight;
+    c->ink = board_style.ink;
+    c->restyle = true;
+}
+
+// The starting background is not an edit, so an untouched board stays clean.
+void canvas_use_paper(Canvas *c) {
+    c->bytes = c->bytes - (c->paper ? 4 : 0) + (board_style.paper ? 4 : 0);
+    c->paper = board_style.paper;
+    c->redraw = c->restyle = true;
 }
 
 static Shape share(Shape s) {
@@ -70,6 +116,8 @@ void canvas_free(Canvas *c) {
         SDL_DestroyTexture(c->tools);
     if (c->overlay)
         SDL_DestroyTexture(c->overlay);
+    if (c->palette)
+        SDL_DestroyTexture(c->palette);
     SDL_free(c);
 }
 
@@ -99,6 +147,7 @@ void board_message(Canvas *c, const char *message) {
 
 bool canvas_tick(Canvas *c) {
     bool changed = board_import_tick(c);
+    changed |= board_menu_tick(c);
     if (c->status && SDL_GetTicks() >= c->until) {
         c->status = NULL;
         changed = true;
@@ -122,9 +171,12 @@ static void cancel(Canvas *c) {
     c->action = IDLE;
     c->composition[0] = 0;
     c->redraw = true;
+    if (c->cut)
+        board_revert_cut(c);
 }
 
 void board_finish(Canvas *c) {
+    board_menu_release(c, false);
     if (c->action == MARQUEE) {
         board_end_marquee(c, false);
         return;
@@ -134,6 +186,8 @@ void board_finish(Canvas *c) {
     else if (c->changed) {
         Shape s = c->draft;
         c->draft = (Shape){0};
+        if (s.kind == PEN)
+            board_smooth(&s, c->zoom);
         if (s.kind == LABEL && !*s.data->text)
             board_release(&s);
         else if (label_container(&s) && s.data && !s.data->bytes) {
@@ -141,10 +195,12 @@ void board_finish(Canvas *c) {
             s.data = NULL;
             s.label_scale = 0;
             s.label_swatch = 0;
+            s.label_ink = 0;
         }
         if (s.kind || c->replacing >= 0)
             board_edit(c, c->replacing, s);
     }
+    c->cut = false;
     if (c->action != IDLE)
         cancel(c);
 }
@@ -219,9 +275,14 @@ static int hit(Canvas *c, Point p) {
 }
 
 int canvas_cursor(Canvas *c, Rect area, const Input *e) {
+    int menu = c->grab ? c->grab : board_menu_button(c, area, e->x, e->y);
+    if (menu >= 0)
+        return menu == PANEL ? 0 : menu == SHADE ? 6 : 4;
     if (c->action == PAN || c->action == MOVE)
         return 5;
-    if (c->action == RESIZE || c->action == MARQUEE)
+    if (c->action == RESIZE)
+        return board_handle_cursor(c, c->corner);
+    if (c->action == MARQUEE)
         return 6;
     if (board_button(area, e->x, e->y) >= 0)
         return 4;
@@ -229,12 +290,15 @@ int canvas_cursor(Canvas *c, Rect area, const Input *e) {
         return 7;
     if (c->tool == LABEL || c->action == WRITE)
         return 1;
-    if (c->tool != SELECT)
-        return 6;
     Rect b = board_area(area);
     Point p = world(c, (Point){e->x - b.x, e->y - b.y});
-    if (board_handle(c, p))
+    if (c->tool == CUT && board_plot_over(c, p))
+        return 4;
+    if (c->tool != SELECT)
         return 6;
+    int corner = board_handle(c, p);
+    if (corner >= 0)
+        return board_handle_cursor(c, corner);
     return hit(c, p) < 0 ? 6 : 5;
 }
 
@@ -276,7 +340,8 @@ static void update_label(Canvas *c) {
 // While typing, edits belong to this draft alone. Enter still commits one
 // board edit and Escape discards the draft and its local history.
 static LabelEdit current_label(Canvas *c) {
-    return (LabelEdit){c->draft.data->text, c->draft.color, c->draft.label_swatch, c->text_selected};
+    return (LabelEdit){c->draft.data->text, c->draft.color, c->draft.label_swatch,
+                       c->draft.label_ink, c->text_selected};
 }
 
 static bool remember_label(Canvas *c, bool letter) {
@@ -324,9 +389,32 @@ static void label_history(Canvas *c, bool undo) {
     c->draft.data->text = next.text;
     c->draft.color = next.color;
     c->draft.label_swatch = next.swatch;
+    c->draft.label_ink = next.ink;
     c->text_selected = next.selected;
     c->restyle = true;
     layout_label(c);
+}
+
+Uint32 board_ink(const Canvas *c) {
+    return c->action == WRITE ? text_color(&c->draft) : c->ink;
+}
+
+// Color the label being typed, text in the selection, or the selection and
+// whatever is drawn next.
+void board_set_ink(Canvas *c, Uint32 rgb, bool text) {
+    c->restyle = true;
+    c->mix = rgb;
+    if (c->action == WRITE) {
+        if (text_color(&c->draft) == rgb || !remember_label(c, false))
+            return;
+        set_text_color(&c->draft, rgb);
+        update_label(c);
+    } else if (text && c->picked)
+        board_edit_picked(c, TEXT_INK);
+    else {
+        c->ink = board_style.ink = rgb;
+        board_edit_picked(c, INK);
+    }
 }
 
 static void write_text(Canvas *c, const char *text, bool erase, bool typed) {
@@ -389,8 +477,9 @@ static void button(Canvas *c, int op) {
     c->candidate = -1;
     c->snap = 0;
     c->restyle = true;
-    if (op <= HAND) {
+    if (op <= HAND || op == CUT) {
         c->tool = op;
+        c->dot_count = 0;
         board_pick(c, -1);
     } else if (op == UNDO || op == REDO) {
         board_history(c, op == UNDO);
@@ -401,10 +490,12 @@ static void button(Canvas *c, int op) {
     else {
         if (op == FILL)
             c->filled = !c->filled;
-        if (op == WEIGHT)
-            c->weight = (c->weight + 1) % SDL_arraysize(board_widths);
-        if (op >= SWATCH)
-            c->swatch = op - SWATCH;
+        if (op == OPACITY) {
+            static const char *levels[] = {"Opacity 100%", "Opacity 75%", "Opacity 50%", "Opacity 25%"};
+            int level = (c->clear / 25 + 1) % (int)SDL_arraysize(levels);
+            c->clear = level * 25;
+            board_message(c, levels[level]);
+        }
         board_edit_picked(c, op);
     }
 }
@@ -414,12 +505,17 @@ static void down(Canvas *c, Point p, int clicks, bool extend) {
     Shape s = {.kind = c->tool,
                .a = w,
                .b = w,
-               .color = board_colors[c->swatch],
+               .color = c->ink,
                .weight = board_widths[c->weight] / c->zoom,
-               .filled = c->filled};
+               .filled = c->filled,
+               .clear = c->clear};
     c->start = w;
+    if (c->tool == CUT) {
+        board_plot_down(c, w);
+        return;
+    }
     if (c->tool == SELECT || c->tool == LABEL) {
-        bool edit = !extend && clicks >= 2 && !board_handle(c, w);
+        bool edit = !extend && clicks >= 2 && board_handle(c, w) < 0;
         int at = c->tool == SELECT || edit ? hit(c, w) : -1;
         if (edit && at >= 0 && (c->items[at].kind == LABEL || label_container(c->items + at))) {
             begin_label(c, c->items[at], at);
@@ -466,6 +562,10 @@ static void drag(Canvas *c, Point p, bool shift) {
     Shape *s = &c->draft;
     Point w = world(c, p);
     double dx = w.x - c->start.x, dy = w.y - c->start.y;
+    if (c->action == PLOT) {
+        board_plot_drag(c, w);
+        return;
+    }
     if (transforming(c) || c->action == MARQUEE) {
         board_select_drag(c, w, shift);
         return;
@@ -514,6 +614,7 @@ Canvas *canvas_snapshot(Canvas *c) {
     snap->pixels = c->pixels;
     snap->paths = c->paths;
     snap->revision = c->revision;
+    snap->paper = c->paper;
     return snap;
 }
 
@@ -522,6 +623,7 @@ Canvas *board_selection(const Canvas *c) {
     Canvas *copy = canvas_new();
     if (!copy || !c->picked)
         return copy;
+    copy->paper = c->paper;
     copy->items = SDL_malloc(c->picked * sizeof(Shape));
     if (!copy->items) {
         canvas_free(copy);
@@ -542,9 +644,11 @@ void canvas_saved_snapshot(Canvas *c, Canvas *snapshot) {
 static bool key(Canvas *c, const char *k) {
     if (!strcmp(k, "Escape")) {
         c->space = false;
-        if (c->action != IDLE)
+        if (c->menu.on)
+            board_menu_close(c);
+        else if (c->action != IDLE)
             cancel(c);
-        else
+        else if (!board_plot_key(c, k))
             button(c, SELECT);
         return true;
     }
@@ -583,10 +687,16 @@ static bool key(Canvas *c, const char *k) {
     }
     if (c->action != IDLE)
         return true;
+    if (board_plot_key(c, k))
+        return true;
     // Let SDL's text event deliver the first character, including tool keys,
     // in the user's keyboard layout. Modified shortcuts still work.
     if (selected_container(c) && strlen(k) == 1)
         return true;
+    if (!SDL_strcasecmp(k, "S")) {
+        button(c, CUT);
+        return true;
+    }
     static const char *shortcuts[] = {"V", "P", "R", "O", "L", "A", "T", "H"};
     for (int i = SELECT; i <= HAND; ++i)
         if (!SDL_strcasecmp(k, shortcuts[i])) {
@@ -607,6 +717,8 @@ static bool key(Canvas *c, const char *k) {
         button(c, MINUS);
     else if (!strcmp(k, "F"))
         button(c, FILL);
+    else if (!strcmp(k, "D"))
+        button(c, OPACITY);
     else if (!strcmp(k, "Ctrl+V"))
         return board_paste(c, NULL, c->center);
     else if (!strcmp(k, "Ctrl+A"))
@@ -638,7 +750,7 @@ bool canvas_event(Canvas *c, Rect area, int type, const Input *e, const char *te
     Rect paper = board_area(area);
     c->width = paper.w;
     c->height = paper.h;
-    Point p = {e->x - paper.x, e->y - paper.y};
+    Point p = {e->x + e->fx - paper.x, e->y + e->fy - paper.y};
     if (type == 3)
         return key(c, text);
     if (type == 23) {
@@ -666,6 +778,7 @@ bool canvas_event(Canvas *c, Rect area, int type, const Input *e, const char *te
         c->snap = 0;
         c->restyle = true;
         board_finish(c);
+        board_menu_close(c);
         return true;
     }
     if (type == 22) {
@@ -674,6 +787,8 @@ bool canvas_event(Canvas *c, Rect area, int type, const Input *e, const char *te
             c, text, (p.x < 0 || p.y < 0 || p.x >= paper.w || p.y >= paper.h) ? c->center : world(c, p));
     }
     if (type == 10) {
+        if (board_menu_button(c, area, e->x, e->y) >= 0)
+            return true;
         if (c->action == IDLE || c->action == WRITE)
             zoom_at(c, p, c->zoom * exp(SDL_clamp(e->wheel, -100., 100.) * .18));
         if (c->action == IDLE && c->tool == ARROW)
@@ -681,8 +796,16 @@ bool canvas_event(Canvas *c, Rect area, int type, const Input *e, const char *te
         return true;
     }
     if (type == 6) {
-        int before = c->hover;
-        int hover = c->action == IDLE || c->action == WRITE ? board_button(area, e->x, e->y) : -1;
+        if (c->grab) {
+            board_menu_drag(c, area, e);
+            return true;
+        }
+        int before = c->hover, hover = -1;
+        if (c->action == IDLE || c->action == WRITE) {
+            hover = board_menu_button(c, area, e->x, e->y);
+            if (hover < 0)
+                hover = board_button(area, e->x, e->y);
+        }
         if (hover != c->hover) {
             c->hover = hover;
             c->restyle = true;
@@ -698,36 +821,30 @@ bool canvas_event(Canvas *c, Rect area, int type, const Input *e, const char *te
             }
             return before != hover || old != c->candidate || snap != c->snap;
         }
+        c->aiming = hover < 0 && p.x >= 0 && p.y >= 0 && p.x < paper.w && p.y < paper.h;
         if (e->x == -1 && e->y == -1)
             return true;
+        c->aim = world(c, p);
         drag(c, p, e->mods & 1);
-        return before != hover || c->action != IDLE || c->tool == SELECT;
+        return before != hover || c->action != IDLE || c->tool == SELECT || c->tool == CUT;
     }
     if (type == 7 || type == 20 || type == 9) {
-        int op = board_button(area, e->x, e->y);
-        if (type == 7 && c->action == WRITE && (op == UNDO || op == REDO)) {
-            label_history(c, op == UNDO);
+        // Menus leave the selection alone. Colors also keep a label open.
+        int item = board_menu_button(c, area, e->x, e->y);
+        if (item >= 0) {
+            if (type == 7)
+                board_menu_press(c, area, item, e);
             return true;
         }
-        if (type == 7 && op >= SWATCH && op < MINUS) {
-            if (c->action == WRITE) {
-                if (text_color(&c->draft) == board_colors[op - SWATCH] || !remember_label(c, false))
-                    return true;
-                set_text_color(&c->draft, op - SWATCH);
-                update_label(c);
-                c->restyle = true;
-                return true;
-            }
-            if (c->action == IDLE && c->picked && (e->mods & 1)) {
-                board_edit_picked(c, TEXT_SWATCH + (op - SWATCH));
-                return true;
-            }
+        int op = board_button(area, e->x, e->y);
+        if (type == 7 && (op == WEIGHT || op == OPACITY || op == INK || op == PAPER)) {
+            board_menu_toggle(c, op);
+            return true;
         }
         board_finish(c);
+        board_menu_close(c);
         if (type == 9)
             button(c, SELECT);
-        else if (type == 7 && op == PASTE)
-            return board_paste(c, NULL, c->center);
         else if (type == 7 && op >= 0)
             button(c, op);
         else if (type == 20 || c->space || c->tool == HAND) {
@@ -739,8 +856,14 @@ bool canvas_event(Canvas *c, Rect area, int type, const Input *e, const char *te
         return true;
     }
     if (type == 8 || type == 21) {
+        if (c->grab) {
+            board_menu_release(c, e->mods & 1);
+            return true;
+        }
         if (c->action != WRITE) {
             drag(c, p, e->mods & 1);
+            if (c->action == PLOT)
+                board_plot_up(c);
             board_finish(c);
         }
         return true;

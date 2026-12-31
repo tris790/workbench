@@ -11,6 +11,9 @@ priv struct Position {
 priv struct Pane {
     id: u64
     cwd: str
+    // The folder last seen by the layout file, and whether it was restored from there.
+    remembered: str = ""
+    restoring: bool = false
     document: str = ""
     filename: str = ""
     saved_file: bool = false
@@ -79,6 +82,8 @@ priv struct App {
     origin_x: i32 = 0
     origin_y: i32 = 0
     mouse: Input = Input {}
+    tip: bool = false
+    tip_at: u64 = 0
     drag: str = ""
     drag_source: u64 = 0
     pressed_name: str = ""
@@ -104,6 +109,7 @@ priv struct App {
     waiting: bool = false
     was_loaded: bool = false
     layout_pending: bool = false
+    canvas_style: str = ""
     saved_focus: u64 = 0
     saved_layout: str = ""
     window_width: i32 = 1120
@@ -146,6 +152,7 @@ priv fn navigate(mut p: Pane, path: str, record: bool, hidden: bool) needs { Nat
         p.forward.clear()
     }
     p.desired = if parent(p.cwd) == path { leaf(p.cwd) } else { "" }
+    p.restoring = false
     p.enter_pending = false
     p.following = ""
     p.auto_pick = true

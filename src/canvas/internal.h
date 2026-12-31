@@ -8,12 +8,23 @@ enum {
     MAX_OBJECTS = 100000,
     MAX_LABEL = 4096,
     MAX_POINTS = 1000000,
+    MAX_DOTS = 512,
     MAX_BYTES = 256 << 20,
     MAX_PIXELS = 64000000,
-    N_COLORS = 8
+    N_COLORS = 8,
+    N_WIDTHS = 4,
+    DEFAULT_WIDTH = 2,
+    N_LEVELS = 4
 };
 
 enum { INDIVIDUAL_OUTLINES = 2048 };
+
+// Marks an optional color as set. Zero means none.
+#define OPAQUE 0xff000000u
+
+// Resize corners combine these bits. Zero is the bottom-right corner, or the
+// head of a line. Both bits are the top-left corner, or the tail of a line.
+enum { LEFT = 1, TOP = 2 };
 
 // These tool numbers also identify records on disk.
 enum {
@@ -28,9 +39,12 @@ enum {
     PHOTO,
     FILL,
     WEIGHT,
-    PASTE,
+    OPACITY,
     UNDO,
     REDO,
+    CUT,
+    INK,
+    PAPER,
     SWATCH,
     MINUS = SWATCH + N_COLORS,
     FIT,
@@ -64,6 +78,10 @@ typedef struct {
     Uint32 color;
     bool filled;
     Uint8 label_swatch;
+    // A label color outside the palette, or zero to use the swatch.
+    Uint32 label_ink;
+    // Percentage of the whole object that shows through. Zero is opaque.
+    Uint8 clear;
     double weight, label_scale;
     Point a, b;
     Payload *data;
@@ -77,20 +95,36 @@ typedef struct {
 } EditEntry;
 
 typedef struct {
-    enum { INSERT_ITEMS, REMOVE_ITEMS, REPLACE_ITEMS } kind;
+    enum { INSERT_ITEMS, REMOVE_ITEMS, REPLACE_ITEMS, SET_PAPER } kind;
+    Uint32 paper;
     EditEntry *entries;
     int count;
     size_t cost;
     Uint64 revision;
+    // Undone and redone together with the change before it.
+    bool joined;
 } Change;
+
+// A corner of the cut shape. The order tells which one was placed last.
+typedef struct {
+    Point at;
+    Uint32 order;
+} Dot;
 
 typedef struct Import Import;
 typedef struct {
     char *text;
     Uint32 color;
     Uint8 swatch;
+    Uint32 ink;
     bool selected;
 } LabelEdit;
+// Eases between hidden and shown. Reversing midway continues from there.
+typedef struct {
+    bool on, moving;
+    float from;
+    Uint64 at;
+} Motion;
 typedef struct {
     int width, height;
     double zoom;
@@ -104,7 +138,8 @@ struct Canvas {
     int *picks, picked, prior;
     int moving, bound;
     Uint64 next_id;
-    bool flexible, drag_tail;
+    bool flexible;
+    int corner;
     int candidate;
     Uint64 snap;
     bool extend;
@@ -117,11 +152,13 @@ struct Canvas {
     int edits, applied;
     Uint64 revision, saved, serial;
 
-    int tool, weight, swatch;
+    int tool, weight, clear;
+    // The backdrop is transparent when paper is zero.
+    Uint32 ink, paper;
     bool filled, space;
     Point center, start, origin;
     double zoom;
-    enum { IDLE, PAN, DRAW, MOVE, RESIZE, WRITE, MARQUEE } action;
+    enum { IDLE, PAN, DRAW, MOVE, RESIZE, WRITE, MARQUEE, PLOT } action;
     Shape draft;
     int replacing;
     bool changed, text_selected;
@@ -130,11 +167,26 @@ struct Canvas {
     Uint64 typing_until;
     char composition[256];
 
+    // The cut shape stays in place while the CUT tool is active. A press holds
+    // one dot, or none when it began inside. Until the edit that follows a
+    // split completes, cut is set so both undo as one.
+    Dot dots[MAX_DOTS];
+    int dot_count, dot;
+    Uint32 dot_order;
+    Point aim;
+    bool aiming, pulled, cut;
+
     Import *imports;
     const char *status;
     Uint64 until;
     int hover;
-    SDL_Texture *scene, *tools, *overlay;
+    // One menu opens at a time, below the WEIGHT, OPACITY, INK or PAPER button. While
+    // the mixer is held, the document changes only once, on release.
+    Motion menu, mixer;
+    int menu_for, grab;
+    double hue, saturation, value;
+    Uint32 mix, paper_before;
+    SDL_Texture *scene, *tools, *overlay, *palette;
     SDL_Rect move_region;
     Point move_anchor;
     bool redraw, restyle, fit_on_open;
@@ -199,19 +251,38 @@ static inline size_t record_bytes(const Shape *s) {
     size_t bytes = s->data ? s->data->bytes : 0;
     if (connected(s) || (label_container(s) && s->data))
         bytes += 8;
+    if (s->label_ink)
+        bytes += 4;
     return 52 + bytes;
 }
 
-extern const double board_widths[4];
 extern const Uint32 board_colors[N_COLORS];
+extern const double board_widths[N_WIDTHS];
+typedef struct {
+    int weight;
+    Uint32 ink, paper;
+} Style;
+extern Style board_style;
 static inline Uint32 text_color(const Shape *s) {
-    return s->kind == LABEL ? s->color : board_colors[s->label_swatch];
-}
-static inline void set_text_color(Shape *s, int swatch) {
     if (s->kind == LABEL)
-        s->color = board_colors[swatch];
-    else if (label_container(s) && s->data)
-        s->label_swatch = swatch;
+        return s->color;
+    return s->label_ink ? s->label_ink & 0xffffff : board_colors[s->label_swatch];
+}
+// The palette index of a color, or -1 for a custom one.
+static inline int palette_index(Uint32 rgb) {
+    for (int i = 0; i < N_COLORS; ++i)
+        if (board_colors[i] == rgb)
+            return i;
+    return -1;
+}
+static inline void set_text_color(Shape *s, Uint32 rgb) {
+    if (s->kind == LABEL)
+        s->color = rgb;
+    else if (label_container(s) && s->data) {
+        int swatch = palette_index(rgb);
+        s->label_swatch = SDL_max(swatch, 0);
+        s->label_ink = swatch < 0 ? OPAQUE | rgb : 0;
+    }
 }
 void board_release(Shape *s);
 void board_finish(Canvas *c);
@@ -221,15 +292,44 @@ void board_clear_history(Canvas *c);
 void board_history(Canvas *c, bool undo);
 void board_edit(Canvas *c, int at, Shape s);
 bool board_insert(Canvas *c, const Shape *items, int count);
-enum { REMOVE_PICKED = PLUS + 1, DUPLICATE_PICKED, TRANSFORM_PICKED, TEXT_SWATCH };
+enum {
+    REMOVE_PICKED = PLUS + 1,
+    DUPLICATE_PICKED,
+    TRANSFORM_PICKED,
+    TEXT_INK,
+    // Menu targets.
+    CUSTOM,
+    NO_PAPER,
+    SHADE,
+    HUE,
+    WIDTH,
+    // Opacity from 100% down in steps of 25.
+    LEVEL = WIDTH + N_WIDTHS,
+    PANEL = LEVEL + N_LEVELS
+};
 void board_edit_picked(Canvas *c, int op);
+bool board_split(Canvas *c, EditEntry *rest, EditEntry *pieces, int count);
+void board_revert_cut(Canvas *c);
+void board_plot_down(Canvas *c, Point w);
+void board_plot_drag(Canvas *c, Point w);
+void board_plot_up(Canvas *c);
+bool board_plot_key(Canvas *c, const char *k);
+bool board_plot_over(const Canvas *c, Point w);
+void board_plot_draw(const Canvas *c, Rect b);
+void board_set_paper(Canvas *c, Uint32 paper);
+void board_set_ink(Canvas *c, Uint32 rgb, bool text);
+Uint32 board_ink(const Canvas *c);
 void board_refresh_selection(Canvas *c);
 void board_pick(Canvas *c, int at);
 void board_select_all(Canvas *c);
 void board_select_down(Canvas *c, Point w, int at, bool extend);
 void board_select_drag(Canvas *c, Point w, bool shift);
 void board_end_marquee(Canvas *c, bool restore);
-bool board_handle(const Canvas *c, Point w);
+int board_handle(const Canvas *c, Point w);
+int board_handle_cursor(const Canvas *c, int corner);
+bool board_has_corner(const Canvas *c, int corner);
+Point board_corner(const Canvas *c, int corner);
+Box board_frame(const Canvas *c);
 Point board_port(const Shape *s, int side);
 void board_find_port(Canvas *c, Point w);
 Uint64 board_snap_point(const Canvas *c, Point *p);
@@ -243,11 +343,25 @@ bool board_copy(const Canvas *c);
 bool board_paste(Canvas *c, const char *file, Point at);
 bool board_import_tick(Canvas *c);
 void board_cancel_imports(Canvas *c);
-void *board_png(Canvas *c, int limit, size_t *size);
+void *board_png(Canvas *c, int limit, bool transparent, size_t *size);
 void *board_encode(cairo_surface_t *surface, size_t *size);
 Box board_bounds(const Canvas *c);
 void board_fit(Canvas *c);
 void board_label(Payload *data, bool center);
+void board_smooth(Shape *s, double zoom);
 Rect board_area(Rect area);
+Rect board_target(Rect area, int id);
 int board_button(Rect area, int x, int y);
+void board_paint_width(cairo_t *cr, int weight);
+void board_paint_drop(cairo_t *cr, int clear);
+void board_paint_paper(cairo_t *cr, Uint32 paper, double half);
+void board_title(const char *s, Rect r, Uint32 color);
+int board_menu_button(const Canvas *c, Rect area, int x, int y);
+void board_menu_toggle(Canvas *c, int id);
+void board_menu_close(Canvas *c);
+void board_menu_press(Canvas *c, Rect area, int id, const Input *e);
+void board_menu_drag(Canvas *c, Rect area, const Input *e);
+void board_menu_release(Canvas *c, bool text);
+bool board_menu_tick(Canvas *c);
+void board_menu_draw(Canvas *c, Rect area);
 void board_controls(Canvas *c, Rect area);

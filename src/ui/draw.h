@@ -6,6 +6,8 @@ typedef struct {
 typedef struct {
     int x, y, dx, dy, mods, clicks;
     double wheel;
+    // The part of x and y below a whole pixel.
+    double fx, fy;
 } Input;
 bool draw_init(SDL_Renderer *renderer, float scale);
 void draw_shutdown(void);

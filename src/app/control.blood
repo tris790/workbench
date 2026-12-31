@@ -99,7 +99,7 @@ priv fn automate(mut a: App, line: str) needs { Native } {
     if a.last_failure!="" && !(cmd is "state" | "list" | "quit" | "recover" | "metrics" | "wait" | "cancel") {
         return
     }
-    if cmd is "key" | "text" | "scroll" | "wheel" | "click" | "motion" | "filter" | "select" {
+    if cmd is "key" | "text" | "scroll" | "wheel" | "click" | "middle" | "motion" | "filter" | "select" {
         let _=Native.send("measure","")
     }
     if cmd=="quit" { a.running=false }
@@ -140,15 +140,16 @@ priv fn automate(mut a: App, line: str) needs { Native } {
             layout(mut a)
             a.dirty=true
         }
-    } else if cmd is "click" | "right" | "down" | "motion" | "up" | "wheel" {
+    } else if cmd is "click" | "middle" | "right" | "down" | "motion" | "up" | "wheel" {
         let (x,rest)=split_command(arg)
         let (y,details)=split_command(rest)
         let xx=std.num.clamp(std.num.parse_i64(x) ?? 0,-100000,100000).to_i32()
         let yy=std.num.clamp(std.num.parse_i64(y) ?? 0,-100000,100000).to_i32()
         let e=Input { x:xx,y:yy,dx:xx-a.mouse.x,dy:yy-a.mouse.y,clicks:1,
             mods:if details=="Alt" { 4 } else { 0 },wheel:std.num.parse_f64(details) ?? 0.0 }
-        dispatch(mut a,match cmd { "motion"=>6,"up"=>8,"right"=>9,"wheel"=>10,_=>7 },e)
+        dispatch(mut a,match cmd { "motion"=>6,"up"=>8,"right"=>9,"wheel"=>10,"middle"=>20,_=>7 },e)
         if cmd=="click" { dispatch(mut a,8,e) }
+        if cmd=="middle" { dispatch(mut a,21,e) }
     } else {
         if a.mode!="" { dismiss(mut a) }
         action(mut a,line)

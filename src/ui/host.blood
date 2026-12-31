@@ -18,6 +18,9 @@ pub struct Input {
     mods: i32 = 0
     clicks: i32 = 0
     wheel: f64 = 0.0
+    // The part of x and y below a whole pixel, for drawing on a canvas.
+    fx: f64 = 0.0
+    fy: f64 = 0.0
 }
 
 // The native layer owns window, immutable listings, worker and decoder handles.
@@ -64,7 +67,8 @@ extern service Native {
     fn measure(s: [u8], style: i32) -> i32 = "host_measure"
     fn caret(s: [u8], caret: u64, anchor: u64, box: Rect) -> i32 = "host_caret"
     fn hit(s: [u8], x: i32) -> u64 = "host_hit"
-    fn row(id: u64, index: i32, box: Rect, flags: i32) = "host_row"
+    // Returns whether the name had to be abbreviated.
+    fn row(id: u64, index: i32, box: Rect, flags: i32) -> bool = "host_row"
     fn icon(name: [u8], file: [u8], box: Rect) = "host_icon"
     fn visual(box: Rect, mouse: Input, scrubbing: bool) = "host_visual"
     fn cursor(shape: i32) = "host_cursor"

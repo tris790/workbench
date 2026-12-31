@@ -10,6 +10,10 @@
 // and exactly 'length' bytes of UTF-8, PNG, or binary64 x,y pen samples.
 // The tag holds the kind in bits 0–7, fill in bit 8 and the shape label's
 // palette index in bits 9–11. Zero gives older boards the default light text.
+// Bits 12–18 hold the object's transparency in percent, below 100.
+// Bit 19 marks a shape label with a custom color, stored as a u32 RGB
+// before the rest of the payload.
+// A final u32, 0xff000000 | RGB, holds the background. Transparent boards omit it.
 // Arrows optionally carry two u32 anchors: (one-based record << 2) | side.
 // Zero leaves the corresponding endpoint free. Legacy arrows have no payload.
 // Labeled rectangles and ellipses carry a binary64 text scale and UTF-8 text.
@@ -29,7 +33,8 @@ static double read_number(SDL_IOStream *io) {
 }
 static bool write_record(SDL_IOStream *io, const Shape *s) {
     Payload *d = s->data;
-    Uint32 tag = s->kind | (s->filled ? 256 : 0) | (s->label_swatch << 9);
+    Uint32 tag = s->kind | (s->filled ? 256 : 0) | (s->label_swatch << 9) | (s->clear << 12) |
+                 (s->label_ink ? 1u << 19 : 0);
     if (!SDL_WriteU32LE(io, tag) || !SDL_WriteU32LE(io, s->color) || !number(io, s->weight) ||
         !number(io, s->a.x) || !number(io, s->a.y) || !number(io, s->b.x) || !number(io, s->b.y) ||
         !SDL_WriteU32LE(io, (Uint32)(record_bytes(s) - 52)))
@@ -38,6 +43,8 @@ static bool write_record(SDL_IOStream *io, const Shape *s) {
         return SDL_WriteU32LE(io, (Uint32)s->from) && SDL_WriteU32LE(io, (Uint32)s->to);
     if (!d)
         return true;
+    if (s->label_ink && !SDL_WriteU32LE(io, s->label_ink & 0xffffff))
+        return false;
     if (label_container(s) && !number(io, s->label_scale))
         return false;
     if (s->kind != PEN)
@@ -47,7 +54,8 @@ static bool write_record(SDL_IOStream *io, const Shape *s) {
             return false;
     return true;
 }
-static void *serialize(const Shape *items, const int *indices, int count, size_t bytes, size_t *size) {
+static void *serialize(const Shape *items, const int *indices, int count, Uint32 paper, size_t bytes,
+                       size_t *size) {
     *size = 0;
     void *data = SDL_malloc(bytes);
     if (!data)
@@ -61,6 +69,8 @@ static void *serialize(const Shape *items, const int *indices, int count, size_t
         ok = write_record(io, &s);
     }
     // Deleted targets and targets outside the copied subset are omitted.
+    if (ok && paper)
+        ok = SDL_WriteU32LE(io, paper);
     Sint64 written = io ? SDL_TellIO(io) : -1;
     if (io)
         SDL_CloseIO(io);
@@ -74,7 +84,7 @@ static void *serialize(const Shape *items, const int *indices, int count, size_t
 
 void *canvas_save(Canvas *c, size_t *size) {
     board_finish(c);
-    return serialize(c->items, NULL, c->count, c->bytes, size);
+    return serialize(c->items, NULL, c->count, c->paper, c->bytes, size);
 }
 
 static cairo_status_t read_png(void *ctx, unsigned char *out, unsigned n) {
@@ -100,12 +110,14 @@ static bool read_photo(Payload *d, size_t remaining) {
 
 static bool read_record(Canvas *c, SDL_IOStream *io, Shape *s) {
     Uint32 tag, bytes;
-    if (!SDL_ReadU32LE(io, &tag) || (tag >> 9) >= N_COLORS || !SDL_ReadU32LE(io, &s->color) ||
+    if (!SDL_ReadU32LE(io, &tag) || tag >> 20 || (tag >> 12 & 127) >= 100 || !SDL_ReadU32LE(io, &s->color) ||
         s->color > 0xffffff)
         return false;
     s->kind = tag & 255;
     s->filled = (tag & 256) != 0;
-    s->label_swatch = tag >> 9;
+    s->label_swatch = tag >> 9 & (N_COLORS - 1);
+    s->clear = tag >> 12 & 127;
+    bool custom = tag >> 19;
     s->weight = read_number(io);
     s->a.x = read_number(io);
     s->a.y = read_number(io);
@@ -114,8 +126,17 @@ static bool read_record(Canvas *c, SDL_IOStream *io, Shape *s) {
     if (!(s->weight > 0) || !isfinite(s->a.x + s->a.y + s->b.x + s->b.y) || !SDL_ReadU32LE(io, &bytes) ||
         bytes > SDL_GetIOSize(io) - SDL_TellIO(io))
         return false;
-    if (s->label_swatch && (!label_container(s) || !bytes))
+    if ((s->label_swatch || custom) && (!label_container(s) || !bytes))
         return false;
+    if (custom) {
+        Uint32 rgb;
+        if (s->label_swatch || bytes < 4 || !SDL_ReadU32LE(io, &rgb) || rgb > 0xffffff)
+            return false;
+        s->label_ink = OPAQUE | rgb;
+        bytes -= 4;
+        if (!bytes)
+            return false;
+    }
     if (s->kind == ARROW && bytes == 8) {
         Uint32 from, to;
         if (!SDL_ReadU32LE(io, &from) || !SDL_ReadU32LE(io, &to) || !(from || to))
@@ -195,6 +216,8 @@ bool canvas_load(Canvas *c, const void *data, size_t size) {
             ok = c->paths <= (128u << 20);
         }
     }
+    if (ok && SDL_GetIOSize(io) - SDL_TellIO(io) == 4)
+        ok = SDL_ReadU32LE(io, &c->paper) && c->paper >= OPAQUE;
     if (ok)
         ok = SDL_TellIO(io) == SDL_GetIOSize(io) && board_resolve_links(c, true);
     if (io)
@@ -207,6 +230,7 @@ bool canvas_load(Canvas *c, const void *data, size_t size) {
         SDL_free(c->picks);
         c->picks = NULL;
         c->capacity = 0;
+        c->paper = 0;
         c->bound = c->count = c->pixels = c->paths = 0;
         return SDL_SetError("Damaged or unsupported canvas");
     }
@@ -258,13 +282,14 @@ static const void *SDLCALL offer(void *context, const char *type, size_t *size) 
     }
     // A lone image keeps its original pixels and transparency.
     const Shape *s = cb->selection->items;
-    if (cb->selection->count == 1 && s->kind == PHOTO) {
+    bool lone = cb->selection->count == 1 && s->kind == PHOTO;
+    if (lone && !s->clear) {
         *size = s->data->bytes;
         return s->data->png;
     }
     // Requests run on the UI thread, so stay well below the export size.
     if (!cb->png)
-        cb->png = board_png(cb->selection, 1664, &cb->png_bytes);
+        cb->png = board_png(cb->selection, 1664, lone, &cb->png_bytes);
     *size = cb->png_bytes;
     return cb->png;
 }
@@ -282,7 +307,7 @@ bool board_copy(const Canvas *c) {
     size_t bytes = 8;
     for (int i = 0; i < c->picked; ++i)
         bytes += record_bytes(c->items + c->picks[i]);
-    cb->object = serialize(c->items, c->picks, c->picked, bytes, &cb->bytes);
+    cb->object = serialize(c->items, c->picks, c->picked, 0, bytes, &cb->bytes);
     cb->selection = board_selection(c);
     if (!cb->object || !cb->selection) {
         clear_clipboard(cb);

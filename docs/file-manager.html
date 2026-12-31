@@ -1323,7 +1323,10 @@ document.addEventListener('keydown',e=>{
     if(lower==='a'&&e.target!==p.find&&p.shown.length){p.anchor=p.shown[0];select(p,p.shown.at(-1),{shiftKey:true})}
     else return
   }else if(k==='Escape'){
-    if(p.query)filter(p,'');
+    if(p.query){
+      if(p.scope!==p.cwd&&Object.hasOwn(data,p.scope))go(p,p.scope);
+      else filter(p,'')
+    }
     else if(!preview.hidden)togglePreview();
     else select(p,null)
   }else if(k==='Tab')cycle(e.shiftKey?-1:1);

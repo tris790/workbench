@@ -22,7 +22,7 @@ typedef struct {
     SDL_Surface *bitmap;
     int width, height, pages;
     double position, duration;
-    bool playing;
+    bool playing, contents; // Text taken from the file, not a message
     char audio_info[72];
 } PreviewContent;
 

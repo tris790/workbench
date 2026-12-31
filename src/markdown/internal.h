@@ -1,5 +1,6 @@
 #pragma once
 #include "markdown.h"
+#include "core/syntax.h"
 #include "ui/bridge.h"
 #include "ui/unicode.h"
 #include <glib.h>
@@ -7,19 +8,12 @@
 enum { EDIT, SPLIT, READ };
 enum { SOURCE, PREVIEW };
 enum { PLAIN, OPEN, CODE, CLOSE };
-enum { DEFAULT_LANG, HASH_COMMENTS, DASH_COMMENTS, NO_COMMENTS };
 enum {
-    BODY,
-    STRONG,
+    STRONG = TOKENS,
     EMPHASIS,
     INLINE,
     LINK,
     MARKER,
-    KEYWORD,
-    NUMBER,
-    STRING,
-    COMMENT,
-    CALL,
     TITLE,
     SUBTITLE
 };
@@ -27,7 +21,7 @@ enum { ROW = 24, PAD = 12, CACHE = 128, TOOLBAR = 34 };
 
 typedef struct {
     int start, fence;
-    Uint8 block, language;
+    Uint8 block, language, enter, leave;
 } Line;
 
 // Byte offsets refer to one logical line. Only visible lines and a small
@@ -59,7 +53,8 @@ struct Markdown {
     GString *text;
     GArray *lines;
     char *dir, *composition;
-    bool bom, crlf;
+    bool bom, crlf, viewer, code;
+    Uint8 syntax;
     int caret, anchor, goal_x;
     GQueue undo, redo;
     size_t undo_bytes;

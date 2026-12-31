@@ -2,7 +2,7 @@
 
 ## Navigation
 
-Type a few letters to narrow the active pane. The first match is selected. For example, type `fld1` and press Enter on `folder1`. The filter becomes `folder1/`. Type again to search inside. Deleting `/folder2/bla` from `folder1/folder2/bla` shows the contents of `folder1`. Ctrl+Enter keeps the current search folder. Escape restores the pre-search pane. Only immediate children are matched. Both `./` and `../` move up in the filter. Use `/` for the filesystem root and `~/` for home.
+Type a few letters to narrow the active pane. The first match is selected. For example, type `fld1` and press Enter on `folder1`. The filter becomes `folder1/`. Type again to search inside. Deleting `/folder2/bla` from `folder1/folder2/bla` shows the contents of `folder1`. Escape closes the filter and stays in the folder it reached, with the same entry highlighted. Alt+Left returns to the previous folder. Ctrl+Enter also keeps the current search folder. If the filter never left the original folder, or its folder cannot be read, Escape restores the pre-search selection and scroll position. Erasing the whole filter always does. Only immediate children are matched. Both `./` and `../` move up in the filter. Use `/` for the filesystem root and `~/` for home.
 
 | Action | Controls |
 | --- | --- |
@@ -11,14 +11,15 @@ Type a few letters to narrow the active pane. The first match is selected. For e
 | Quick navigation | Click the button left of a pane's path or press Alt+P. Type to filter, then press Enter. Escape closes the popup |
 | Switch panes or browse devices | Tab, Shift+Tab, Alt+D |
 | Jump to a folder | Click its name in the path bar |
+| Read a long name | Rest the pointer on an abbreviated file or folder to see its full name |
 | Edit path | Click a slash or empty space in the path bar, or press Ctrl+L. Enter navigates and Escape cancels |
 | Navigate | Backspace or Alt+Up, Alt+Left/Right, Alt+Home, F5 |
 | Select | Arrows, Home, End, Page Up/Down, Shift range, Ctrl-click, Ctrl+A |
 | Open | Enter or double-click. Boards and Markdown notes open in Workbench. Other files use their associated application |
-| Change layout | Alt+1 through Alt+4, Alt+R to split right, Alt+B to split below, Alt+W to close, Alt+S to swap |
+| Change layout | Alt+1 through Alt+4, Alt+R to split right, Alt+B to split below, Alt+W or a middle-click on the path bar to close, Alt+S to swap |
 | Arrange | Alt-drag a file pane or the preview, or drag a path. Drop on another pane's center to swap or an edge to dock. Escape cancels |
 | Resize | Drag a divider to resize or double-click it to balance |
-| Preview | Space, or use the palette while filtering. Drag its divider to resize. Hiding the preview preserves its position |
+| Preview | Space, or use the palette while filtering. Drag its divider to resize. Middle-click its title bar to hide it. Hiding the preview preserves its position |
 | Inspect an image | Wheel over the preview from 1% to 2000%, drag to pan, double-click to fit. Ctrl+1 gives actual size |
 | Play media | Click the preview or press Ctrl+Space. Hover over the progress bar to see the target time. Click to seek or drag and release to jump. Escape cancels a drag. Left/Right seek when the preview has focus |
 | File actions | Right-click or Shift+F10, F2 rename, Ctrl+Shift+N new folder, Ctrl+C/X/V copy, cut and paste, Ctrl+Shift+C copy path |
@@ -46,9 +47,9 @@ On Linux and macOS, Workbench can also restore trashed items and reverse ZIP cre
 
 Click the button left of a folder path or press **Alt+P**. Choose **New canvas** or **New Markdown note**. Both commands are also available in **F1** or **Ctrl+Shift+P**. A new document starts in that folder. Open several at once to keep notes beside a board.
 
-Drag a title bar to dock or swap a document, or Alt-drag anywhere in it. **F11** or a double-click on the title toggles between a maximized document and the previous arrangement. Use Ctrl+Tab and Ctrl+Shift+Tab to move between panes while editing. Close a document with ×, Alt+W or Ctrl+W.
+Drag a title bar to dock or swap a document, or Alt-drag anywhere in it. **F11** or a double-click on the title toggles between a maximized document and the previous arrangement. Use Ctrl+Tab and Ctrl+Shift+Tab to move between panes while editing. Close a document with ×, Alt+W or Ctrl+W. Middle-click its title bar to close it immediately without saving.
 
-**Ctrl+S** saves. The first save accepts a filename, a relative path or a full path. **Ctrl+Shift+S** saves a new copy. A dot beside the title marks changes. Workbench asks before discarding edits, checks for changes on disk and requires a new filename for Save As and exports. You can keep editing while a save runs. The file layout is restored on restart. Open saved documents again from the file list.
+**Ctrl+S** saves. The first save accepts a filename, a relative path or a full path. **Ctrl+Shift+S** saves a new copy. A dot beside the title marks changes. Workbench asks before discarding edits unless you middle-click the title bar, checks for changes on disk and requires a new filename for Save As and exports. You can keep editing while a save runs. The file layout is restored on restart. Open saved documents again from the file list.
 
 ### Drawing
 
@@ -56,17 +57,21 @@ Drawing tools stay active after each stroke, shape or label. Press **V** to swit
 
 | Action | Controls |
 | --- | --- |
-| Draw | The pen is active by default. Press P for pen, R for rectangle, O for ellipse, L for line, A for arrow. Hold Shift to constrain geometry |
+| Draw | The pen is active by default. Press P for pen, R for rectangle, O for ellipse, L for line, A for arrow. Hold Shift to constrain geometry. Pen strokes are smoothed when you release, so they stay clean at any zoom |
 | Connect shapes | Press A and approach a rectangle, ellipse, label or image. Drag between the blue points. A teal point means the arrow will snap there. Either end can be left free |
 | Reconnect | Press V and select the arrow. Drag either end to another point or into empty space to detach it. Moving the arrow alone by its shaft detaches both ends |
 | Label a shape | Select one rectangle or ellipse and type. The text stays centered and moves with the shape. Press Enter to finish or Shift+Enter to add a line |
 | Edit a label | Double-click with the selection or text tool to select the entire label for replacement. Press Enter on a selected shape to append instead. Ctrl+A selects all text while editing. Escape cancels the edit |
-| Change text color | Click a swatch while editing to recolor the entire label and keep typing. Shift-click a swatch to recolor text across selected objects while keeping their outlines and fills |
+| Change text color | Pick a color from the dot's menu while editing to recolor the entire label and keep typing. Shift-click a color to recolor text across selected objects while keeping their outlines and fills |
 | Standalone text | Press T with no shape selected, then click to type. Double-click existing text to select it all |
-| Change appearance | Use a swatch, cycle stroke width or click the fill button. F toggles fill when no single rectangle or ellipse is selected |
+| Change color | Click the dot in the toolbar, which shows the current color, and pick from its menu. The rainbow dot opens a color picker. Drag in it to mix a color, which applies on release. Click the canvas or press Escape to close the menu |
+| Change stroke width | Click the line in the toolbar, which shows the current width, and pick one of four from its menu. It applies to the selection and to whatever you draw next. The third is the default. New canvases start with the last width, color and background you chose. Opened boards keep their own background |
+| Set the background | Click the square beside the dot. It offers the same colors and starts out transparent (checkered). The background is saved with the board and can be undone |
+| Change appearance | Click the fill button to fill shapes. Click the droplet, which shows the current opacity, and pick 100%, 75%, 50% or 25% from its menu. It applies to whole selected objects, including images, and to whatever you draw next. F toggles fill and D cycles opacity when no single rectangle or ellipse is selected |
 | Select | Press V and drag from empty space. The blue rectangle highlights objects it crosses. Click for one object or press Ctrl+A for all |
 | Adjust selection | Shift or Ctrl while clicking toggles an object. Hold either when starting another rectangle to add objects. Escape cancels a drag or clears the selection |
-| Edit together | Drag any selected object to move the selection or its bottom-right handle to resize. Color, fill and stroke width apply to compatible objects. Delete removes the selection and Ctrl+D duplicates it |
+| Cut out part of an image | Press S and click around the part you want. Three dots make a triangle and more dots follow the shape as closely as you like. A faint line previews each click. Click beside a finished side to stretch it, or drag any dot or side to adjust it. Then drag from inside the shape to pull the part out as its own image. Press Enter or click the large first dot to split in place, Delete to leave a hole, or Ctrl+C to copy the part without splitting. Ctrl+Z or Backspace removes the newest dot, and after a cut Ctrl+Z restores the image in one step. Other objects are picked only when wholly inside and are never split |
+| Edit together | Drag any selected object to move the selection or any corner handle to resize. The opposite corner stays in place. Images keep their proportions unless you hold Shift. A line resizes from either end. Very small selections show only the bottom-right handle. Color, fill, stroke width and opacity apply to compatible objects. Delete removes the selection and Ctrl+D duplicates it |
 | Clear the canvas | Press Ctrl+A, then Delete. You can keep Ctrl held. Ctrl+Z restores everything in one step |
 | Navigate | Wheel over a point to zoom. Hold Space and drag, use the middle button or press H for the hand. Press 0 to fit or 1 for actual size |
 | Reuse | Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes. A canvas receives editable objects. Browsers, chats and image editors receive a PNG of just the selection |
@@ -77,7 +82,7 @@ Connected arrows follow shapes as you move or resize them. When copying or dupli
 
 Paste a clipboard image or copy one image file from a Workbench file pane and paste into the board. You can also drag an image onto the canvas. Boards use the **.wbc** format and store images and connections. Press Space with a board selected in the file list to preview it. Open it to continue editing.
 
-Use **Export PNG** or **Ctrl+Shift+E** to save the whole drawing on a dark background without the grid or controls. The export fits the longest content edge to 1,024–4,096 pixels and adds a 32-pixel margin. Vector strokes and labels redraw at the current scale, from 0.000001× to 1 billion×. Raster images retain their own resolution. Boards support up to 256 MiB, 100,000 objects, 16 megapixels per image and 64 megapixels of images in total.
+Use **Export PNG** or **Ctrl+Shift+E** to save the whole drawing without the grid or controls. It uses the canvas background, or a dark one while that is transparent. Choose **Transparent** in the dialog (Tab, then Enter) to leave the background out, or run **Export canvas with transparent background** from the command palette. The export fits the longest content edge to 1,024–4,096 pixels and adds a 32-pixel margin. Vector strokes and labels redraw at the current scale, from 0.000001× to 1 billion×. Raster images retain their own resolution. Boards support up to 256 MiB, 100,000 objects, 16 megapixels per image and 64 megapixels of images in total.
 
 ### Notes
 
@@ -85,7 +90,7 @@ Open a `.md`, `.markdown` or `.mdown` file to edit it. To edit a different text 
 
 **Split** shows the source and live preview side by side or stacked in a narrow tile. Scrolling the source moves the preview with it. Scroll the preview independently to inspect another section. **Ctrl+E** cycles Edit, Split and Read. **Ctrl+Shift+V** toggles Read. Tab indents, Shift+Tab outdents, Ctrl+B and Ctrl+I format text, and Ctrl+K inserts a link.
 
-The preview handles common Markdown including headings, lists, quotes, emphasis, inline code and fenced code blocks. Give a fence a language name such as `python` for language-aware token coloring. Type `![Diagram](diagram.png)`, paste a copied Workbench image file or drop one into a note. Relative image links resolve from the saved note’s folder. Notes reference local images and do not download remote content. The UTF-8 editor preserves a leading BOM and existing CRLF line endings and supports up to 16 MiB or one million lines.
+The preview handles common Markdown including headings, lists, quotes, emphasis, inline code and fenced code blocks. Give a fence a language name such as `python` for language-aware token coloring. The preview pane renders Markdown files the same way and colors source files with the same rules, including JavaScript, TypeScript, C#, Go, C, C++, Rust, HTML, CSS, Python, Java, shell, JSON, YAML and SQL. It shows the first 64 KiB of a file. Type `![Diagram](diagram.png)`, paste a copied Workbench image file or drop one into a note. Relative image links resolve from the saved note’s folder. Notes reference local images and do not download remote content. The UTF-8 editor preserves a leading BOM and existing CRLF line endings and supports up to 16 MiB or one million lines.
 
 ## Unicode text
 
@@ -117,13 +122,16 @@ Workbench creates a copy of [the default settings](../config.example.json) on fi
 | Windows | `%APPDATA%\workbench2\config.json` |
 | macOS | `~/Library/Application Support/workbench2/config.json` |
 
-Workbench saves the normal window size, pane order, split sizes, focus, and preview placement and visibility to `layout.json` beside the config. With `WORKBENCH_CONFIG`, it appends `.layout.json` to the specified filename. Workbench centers the window at startup where supported. On native Wayland the compositor controls initial placement. Window resizing is saved after 400 ms of inactivity or on exit. Folders, filters and selection start fresh. Choose a layout preset to reset the splits, or remove the layout file while Workbench is closed to restore the configured defaults.
+Workbench saves the folder of each pane, the normal window size, pane order, split sizes, focus, preview placement and visibility, and the last canvas stroke width, color and background to `layout.json` beside the config. With `WORKBENCH_CONFIG`, it appends `.layout.json` to the specified filename. Workbench centers the window at startup where supported. On native Wayland the compositor controls initial placement. Window resizing is saved after 400 ms of inactivity or on exit. Each pane reopens in its last folder, or in your home folder if that one is unavailable. A folder passed on the command line, such as `workbench2 .`, opens in the first pane instead. Filters and selection start fresh. Choose a layout preset to reset the splits, or remove the layout file while Workbench is closed to restore the configured defaults.
 
-Press **Ctrl+,** or choose **Open config.json in text editor** from the command palette. An empty `editor` uses the desktop plain-text handler on Linux, Notepad on Windows and TextEdit on macOS. To use a specific editor, set `editor` to its executable name or path without arguments. Workbench passes the filename as one argument. Set `WORKBENCH_CONFIG` to use a different config file.
+Press **Ctrl+,** or choose **Open config.json in text editor** from the command palette. Set `WORKBENCH_CONFIG` to use a different config file.
 
 ```json
 {
   "editor": "",
+  "editorArguments": [],
+  "terminal": "",
+  "terminalArguments": [],
   "layout": 2,
   "preview": false,
   "previewWidth": 0,
@@ -155,6 +163,35 @@ Press **Ctrl+,** or choose **Open config.json in text editor** from the command 
 }
 ```
 
+### Editor and terminal
+
+Set `editor` and `terminal` to an executable name or path, without arguments. Empty values choose a default.
+
+| Platform | Default editor | Default terminal |
+| --- | --- | --- |
+| Linux | The desktop plain-text handler | `TERMINAL`, the KDE preference, then a known terminal |
+| Windows | VS Code when installed, otherwise Notepad | A new tab in the most recent Windows Terminal window, otherwise Windows PowerShell |
+| macOS | TextEdit | Terminal |
+
+`editorArguments` and `terminalArguments` hold one argument per entry. They apply only when the matching program is set.
+
+```json
+{
+  "editor": "code",
+  "editorArguments": ["--reuse-window"],
+  "terminal": "wt.exe",
+  "terminalArguments": ["--profile", "Ubuntu"]
+}
+```
+
+Workbench adds the file or folder after the editor arguments. Put `"{path}"` in the list to choose its position. The editor also opens `config.json`.
+
+A terminal starts in the selected folder or the pane directory. Workbench adds the folder option of Windows Terminal and common Linux terminals, followed by your arguments. Other terminals start with that working directory. On macOS use an app name such as `iTerm`. Include `"{path}"` or `"{dir}"` to replace the built-in arguments entirely. For example, `["-w", "new", "-d", "{path}"]` opens each Windows Terminal in its own window.
+
+An `executable` on a quick action overrides these settings for that action. On Windows the default WSL shortcuts set their own.
+
+### Layout, places and actions
+
 Set `layout` to 1–4 for the matching pane preset. Set `previewWidth` to 0 for automatic sizing or specify a width in pixels for the default sidebar. A docked preview uses its split size until you choose a layout preset. Sort by `name`, `size`, `date` or `kind`. These preferences apply on startup and when their values change, so unrelated edits preserve your pane arrangement.
 
 The order of `places` sets the order in every pane. Home, Downloads, Pictures and Documents use the system locations by default. Add your own name and path to pin a folder. Relative paths start at your home folder. Use `"places": []` to hide pinned folders.
@@ -176,4 +213,4 @@ Choose installed executable and icon paths. On Windows use forward slashes or es
 
 ## Automation and development
 
-Run `./build/workbench --script docs/examples/browse.wb` or keep a process connected over stdin with `--script -`. The [command reference](automation.md) covers JSON responses, selection, jobs and preview control. [Architecture and measurements](../design/architecture.md) describes ownership, limits and benchmarks. Run `make check` for the focused Blood checks.
+Run `WORKBENCH_CONFIG=$(mktemp -d)/config.json ./build/workbench --script docs/examples/browse.wb` or keep a process connected over stdin with `--script -`. The [command reference](automation.md) covers JSON responses, selection, jobs and preview control. [Architecture and measurements](../design/architecture.md) describes ownership, limits and benchmarks. Run `make check` for the focused Blood checks.

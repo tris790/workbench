@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real editor and live preview with disposable local files."""
+"""Exercise the real editor, live preview and preview pane with disposable local files."""
 import json
 import os
 from pathlib import Path
@@ -77,3 +77,43 @@ quit
             assert pixels.get(color, 0) == 115 * 42, name
             for token in ((198, 160, 255), (151, 213, 170), (240, 176, 129)):
                 assert pixels.get(token, 0) > 0, (name, token)
+
+    # The preview pane renders notes with the same engine and lexer. The
+    # keywords inside a multiline comment or string must keep its color.
+    KEYWORD, STRING, COMMENT, NUMBER, BODY = (
+        (198, 160, 255), (151, 213, 170), (132, 148, 175), (240, 176, 129), (213, 218, 239))
+    PLAIN = (195, 205, 233)
+    (root / "Empty.go").write_text("")
+    samples = {
+        "note.md": (None, {color, KEYWORD, STRING, NUMBER}),
+        "a.js": ("/* x\nreturn 1\n*/", {COMMENT}),
+        "a.ts": ("`x\nreturn 1\n`", {STRING}),
+        "a.cs": ('@"x\\"', {STRING}),
+        "a.go": ("`x\nreturn 1\n`", {STRING}),
+        "a.cpp": ('R"x(\nreturn 1\n)x"', {STRING}),
+        "a.c": ("/* x\nreturn 1\n*/", {COMMENT}),
+        "a.h": ("#include <x.h>", {KEYWORD, STRING}),
+        "a.rs": ('r#"x\nreturn "1"\n"#', {STRING}),
+        "a.html": ("<!-- x\n<b>1</b>\n-->\n<script>\nlet\n</script>", {COMMENT, KEYWORD, BODY}),
+        "a.css": ("/* x\ntop: 1px\n*/", {COMMENT}),
+        "a.txt": ("return 1", {PLAIN}),
+        "Empty.go": (None, {PLAIN}),
+    }
+    lines = ["preview on"]
+    for name, (source, _) in samples.items():
+        if source:
+            (root / name).write_text(source, encoding="utf-8")
+        lines += [f"select {name}", "wait", "state", f"capture {name}.png"]
+    script.write_text("\n".join(["wait", *lines, "quit"]), encoding="utf-8")
+    output = subprocess.check_output([app, "--script", script], cwd=root, env=env, timeout=30)
+    states = [json.loads(line) for line in output.splitlines()]
+    tokens = {KEYWORD, STRING, COMMENT, NUMBER, BODY, PLAIN}
+    for state, (name, (_, expected)) in zip(states, samples.items(), strict=True):
+        assert state["preview"] == "text" and not state["error"], state
+        x, y, w, h = state["previewBounds"]
+        with Image.open(root / f"{name}.png") as image:
+            view = image.crop((x, y + 28, x + w, y + h)).convert("RGB")
+            pixels = {rgb for _, rgb in view.getcolors(w * h)}
+        assert expected <= pixels, (name, expected - pixels)
+        if name != "note.md":
+            assert pixels & tokens == expected, (name, pixels & tokens)

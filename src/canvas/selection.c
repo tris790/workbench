@@ -8,7 +8,6 @@ void board_refresh_selection(Canvas *c) {
         return;
     Point lo = {INFINITY, INFINITY}, hi = {-INFINITY, -INFINITY};
     bool has_fill = false, filled = true;
-    Uint32 color = 0;
     for (int i = 0; i < c->picked; ++i) {
         const Shape *item = c->items + c->picks[i];
         Box b = shape_box(item);
@@ -20,17 +19,17 @@ void board_refresh_selection(Canvas *c) {
             has_fill = true;
             filled &= item->filled;
         }
-        if (item->kind != PHOTO)
-            color = item->color;
+        if (!live) {
+            if (item->kind != PHOTO)
+                c->ink = item->color;
+            c->clear = item->clear;
+        }
     }
     c->frame = between(lo, hi);
     if (live)
         return;
     if (has_fill)
         c->filled = filled;
-    for (int i = 0; i < N_COLORS; ++i)
-        if (board_colors[i] == color)
-            c->swatch = i;
 }
 
 void board_pick(Canvas *c, int at) {
@@ -48,30 +47,85 @@ void board_select_all(Canvas *c) {
     board_refresh_selection(c);
 }
 
-bool board_handle(const Canvas *c, Point w) {
-    if (!c->picked)
+static bool is_line(const Shape *s) {
+    return s->kind == SEGMENT || s->kind == ARROW;
+}
+
+static Point box_corner(Box b, int corner) {
+    return (Point){corner & LEFT ? b.x : b.x + b.w, corner & TOP ? b.y : b.y + b.h};
+}
+
+// Lines have a handle on each end. A selection too small for four separate
+// handles keeps only the bottom-right one so the rest can still be dragged.
+bool board_has_corner(const Canvas *c, int corner) {
+    const Shape *s = c->items + c->picks[0];
+    if (c->picked == 1 && is_line(s) && corner != 0 && corner != (LEFT | TOP))
         return false;
-    if (c->picked == 1 && c->items[c->picks[0]].kind == ARROW) {
-        Point a = c->items[c->picks[0]].a;
-        if (hypot(a.x - w.x, a.y - w.y) <= 8 / c->zoom)
-            return true;
-    }
+    return !corner || (c->picked == 1 && s->kind == ARROW) || fmax(c->frame.w, c->frame.h) * c->zoom >= 32;
+}
+
+// Scale about the corner opposite the dragged handle.
+static Point scaled(const Canvas *c, Point p) {
+    Point fixed = box_corner(c->frame, c->corner ^ (LEFT | TOP));
+    return (Point){fixed.x + (p.x - fixed.x) * c->ratio, fixed.y + (p.y - fixed.y) * c->ratio};
+}
+
+Box board_frame(const Canvas *c) {
     Box b = c->frame;
-    Point p =
-        c->picked == 1 ? c->items[c->picks[0]].b : (Point){b.x + b.w + 7 / c->zoom, b.y + b.h + 7 / c->zoom};
-    return fabs(p.x - w.x) <= 8 / c->zoom && fabs(p.y - w.y) <= 8 / c->zoom;
+    if (c->action == MOVE) {
+        b.x += c->end.x - c->start.x;
+        b.y += c->end.y - c->start.y;
+    } else if (c->action == RESIZE)
+        b = between(scaled(c, (Point){b.x, b.y}), scaled(c, (Point){b.x + b.w, b.y + b.h}));
+    return b;
+}
+
+// Follow live transforms so painting and hit tests agree.
+Point board_corner(const Canvas *c, int corner) {
+    if (c->picked == 1) {
+        Shape s = board_transformed(c, c->picks[0]);
+        if (is_line(&s))
+            return corner ? s.a : s.b;
+        return box_corner(shape_box(&s), corner);
+    }
+    Box b = board_frame(c);
+    double gap = 7 / c->zoom;
+    return box_corner((Box){b.x - gap, b.y - gap, b.w + gap * 2, b.h + gap * 2}, corner);
+}
+
+// Return the nearest corner within reach, or -1.
+int board_handle(const Canvas *c, Point w) {
+    if (!c->picked)
+        return -1;
+    int found = -1;
+    double best = INFINITY, reach = 8 / c->zoom;
+    for (int corner = 0; corner < 4; ++corner) {
+        if (!board_has_corner(c, corner))
+            continue;
+        Point p = board_corner(c, corner);
+        double dx = fabs(p.x - w.x), dy = fabs(p.y - w.y), distance = hypot(dx, dy);
+        if (dx <= reach && dy <= reach && distance < best) {
+            found = corner;
+            best = distance;
+        }
+    }
+    return found;
+}
+
+int board_handle_cursor(const Canvas *c, int corner) {
+    if (c->picked == 1 && is_line(c->items + c->picks[0]))
+        return 6;
+    return corner == LEFT || corner == TOP ? 9 : 8;
 }
 
 void board_select_down(Canvas *c, Point w, int at, bool extend) {
     c->start = c->end = w;
     c->ratio = 1;
     c->free_resize = false;
-    c->drag_tail = false;
-    if (!extend && board_handle(c, w)) {
+    int corner = extend ? -1 : board_handle(c, w);
+    if (corner >= 0) {
         c->action = RESIZE;
-        const Shape *item = c->items + c->picks[0];
-        if (c->picked == 1 && item->kind == ARROW)
-            c->drag_tail = hypot(w.x - item->a.x, w.y - item->a.y) < hypot(w.x - item->b.x, w.y - item->b.y);
+        c->corner = corner;
     } else if (at < 0) {
         c->action = MARQUEE;
         c->prior = c->picked;
@@ -184,6 +238,10 @@ void board_select_drag(Canvas *c, Point w, bool shift) {
     Box b = c->frame;
     c->free_resize = shift;
     double length2 = b.w * b.w + b.h * b.h;
+    if (c->corner & LEFT)
+        dx = -dx;
+    if (c->corner & TOP)
+        dy = -dy;
     c->ratio = length2 ? fmax(.001, 1 + (dx * b.w + dy * b.h) / length2) : 1;
 }
 
@@ -195,20 +253,26 @@ Shape board_geometry(const Canvas *c, int index) {
         translate_shape(&s, dx, dy);
     else if (c->action == RESIZE) {
         if (c->picked > 1 || s.kind == LABEL || (s.kind == PHOTO && !c->free_resize)) {
-            Box b = c->frame;
-            s.a = (Point){b.x + (s.a.x - b.x) * c->ratio, b.y + (s.a.y - b.y) * c->ratio};
-            s.b = (Point){b.x + (s.b.x - b.x) * c->ratio, b.y + (s.b.y - b.y) * c->ratio};
+            s.a = scaled(c, s.a);
+            s.b = scaled(c, s.b);
             if (s.kind != PHOTO)
                 s.weight *= c->ratio;
             if (label_container(&s) && s.data)
                 s.label_scale *= c->ratio;
+        } else if (is_line(&s)) {
+            Point *p = c->corner ? &s.a : &s.b;
+            p->x += dx;
+            p->y += dy;
         } else {
-            s.b.x += dx;
-            s.b.y += dy;
-            if (s.kind != SEGMENT && s.kind != ARROW) {
-                s.b.x = fmax(s.a.x + .25 / c->zoom, s.b.x);
-                s.b.y = fmax(s.a.y + .25 / c->zoom, s.b.y);
-            }
+            double least = .25 / c->zoom;
+            if (c->corner & LEFT)
+                s.a.x = fmin(s.b.x - least, s.a.x + dx);
+            else
+                s.b.x = fmax(s.a.x + least, s.b.x + dx);
+            if (c->corner & TOP)
+                s.a.y = fmin(s.b.y - least, s.a.y + dy);
+            else
+                s.b.y = fmax(s.a.y + least, s.b.y + dy);
         }
     }
     return s;

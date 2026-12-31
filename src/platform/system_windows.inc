@@ -51,52 +51,135 @@ static bool check_hr(HRESULT hr, const char *action) {
 
 #include "wsl_windows.inc"
 
-// Resolve the two packaged shortcuts without searching the current directory.
-// A full path in the user's settings always wins, including portable installs.
-static const char *windows_program(const char *name, char *path, size_t size) {
-    if (!SDL_strcasecmp(name, "wt.exe")) {
-        const char *local = SDL_getenv("LOCALAPPDATA");
-        if (local && SDL_snprintf(path, size, "%s\\Microsoft\\WindowsApps\\wt.exe", local) < (int)size)
-            return path;
-        SDL_SetError("Cannot locate Windows Terminal. Set its path in quickActions.");
-        return NULL;
-    }
-    if (SDL_strcasecmp(name, "Code.exe")) return name;
+// Match a bare program name with or without its extension.
+static bool is_program(const char *name, const char *program) {
+    size_t n = strlen(program);
+    return !SDL_strncasecmp(name, program, n) && (!name[n] || !SDL_strcasecmp(name + n, ".exe"));
+}
+
+static bool is_file(const char *path) {
+    SDL_PathInfo info;
+    return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
+}
+
+static bool find_vscode(char *path, size_t size) {
     const char *roots[] = {"LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"};
     for (size_t i = 0; i < SDL_arraysize(roots); i++) {
         const char *root = SDL_getenv(roots[i]);
-        if (!root || SDL_snprintf(path, size, "%s%s\\Microsoft VS Code\\Code.exe", root,
-                                  i ? "" : "\\Programs") >= (int)size) continue;
-        SDL_PathInfo info;
-        if (SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE) return path;
+        if (root && SDL_snprintf(path, size, "%s%s\\Microsoft VS Code\\Code.exe", root,
+                                 i ? "" : "\\Programs") < (int)size && is_file(path)) return true;
     }
+    // Custom installs add their bin folder, which holds only a script, to PATH.
+    for (const char *at = SDL_getenv("PATH"); at && *at;) {
+        size_t n = strcspn(at, ";"), used = n;
+        while (used && (at[used - 1] == '\\' || at[used - 1] == '/')) used--;
+        if (used > 6 && at[1] == ':' && !SDL_strncasecmp(at + used - 4, "\\bin", 4) &&
+            SDL_snprintf(path, size, "%.*s\\Code.exe", (int)(used - 4), at) < (int)size && is_file(path))
+            return true;
+        at += n + (at[n] == ';');
+    }
+    return false;
+}
+
+// Resolve the two packaged shortcuts without searching the current directory.
+// A full path in the user's settings always wins, including portable installs.
+static const char *windows_program(const char *name, char *path, size_t size) {
+    if (is_program(name, "wt")) {
+        const char *local = SDL_getenv("LOCALAPPDATA");
+        if (local && SDL_snprintf(path, size, "%s\\Microsoft\\WindowsApps\\wt.exe", local) < (int)size)
+            return path;
+        SDL_SetError("Cannot locate Windows Terminal. Set its path in config.json.");
+        return NULL;
+    }
+    if (!is_program(name, "code")) return name;
+    if (find_vscode(path, size)) return path;
     SDL_SetError("Install VS Code on Windows or set the full Code.exe path in config.json");
     return NULL;
 }
 
-bool open_terminal(const char *path, char *error, int capacity) {
-    // Terminal treats semicolons as command separators, even in path arguments.
-    if (!strchr(path, ';') && launch("wt.exe", (const char *[]){"-d", path}, 2, error, capacity))
-        return true;
-    // Windows PowerShell is available without the optional Terminal package.
-    // Set the working directory through Win32, never interpolate it into code.
-    wchar_t exe[MAX_PATH];
-    static const wchar_t suffix[] = L"\\WindowsPowerShell\\v1.0\\powershell.exe";
-    UINT n = GetSystemDirectoryW(exe, SDL_arraysize(exe));
-    if (!n || n + SDL_arraysize(suffix) > SDL_arraysize(exe))
-        return result(SDL_SetError("Cannot find PowerShell"), error, capacity);
-    wcscpy(exe + n, suffix);
+// Quote for the standard Windows argument parser. Backslashes are literal
+// except before a quote, including the closing one.
+static wchar_t *quote(wchar_t *out, const wchar_t *s) {
+    size_t slashes = 0;
+    *out++ = L'"';
+    for (; *s; s++) {
+        if (*s == L'"')
+            for (size_t i = 0; i <= slashes; i++) *out++ = L'\\';
+        slashes = *s == L'\\' ? slashes + 1 : 0;
+        *out++ = *s;
+    }
+    while (slashes--) *out++ = L'\\';
+    *out++ = L'"';
+    return out;
+}
+
+static wchar_t *command_line(const char *program, const char **args, int count) {
+    size_t size = 2 * strlen(program) + 4;
+    for (int i = 0; i < count; i++) size += 2 * strlen(args[i]) + 4;
+    wchar_t *line = calloc(size, sizeof(*line)), *out = line;
+    if (!line) SDL_OutOfMemory();
+    for (int i = -1; line && i < count; i++) {
+        wchar_t *arg = wide(i < 0 ? program : args[i]);
+        if (!arg) {
+            free(line);
+            return NULL;
+        }
+        if (i < 0) {
+            for (wchar_t *c = arg; *c; c++) if (*c == L'/') *c = L'\\';
+        } else *out++ = L' ';
+        out = quote(out, arg);
+        free(arg);
+    }
+    return line;
+}
+
+// Shells need their own console window. Set the working directory through
+// Win32, never interpolate it into code.
+static bool open_console(const char *program, const char **args, int count, const char *path) {
     wchar_t *folder = native_path(path);
+    wchar_t *line = folder ? command_line(program, args, count) : NULL;
     STARTUPINFOW startup = {.cb = sizeof startup};
     PROCESS_INFORMATION process;
-    bool ok = folder && CreateProcessW(exe, NULL, NULL, NULL, FALSE, CREATE_NEW_CONSOLE,
-                                       NULL, folder, &startup, &process);
-    free(folder);
+    bool ok = line && CreateProcessW(NULL, line, NULL, NULL, FALSE, CREATE_NEW_CONSOLE,
+                                     NULL, folder, &startup, &process);
     if (ok) {
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
-    } else SDL_SetError("Could not open a terminal here");
-    return result(ok, error, capacity);
+    } else if (line) SDL_SetError("Could not open %s here (%lu)", program, GetLastError());
+    free(line);
+    free(folder);
+    return ok;
+}
+
+bool open_terminal(const char *path, const char *program, const char **args, int count, bool custom,
+                   char *error, int capacity) {
+    const char *name = strrchr(program, '\\'), *slash = strrchr(program, '/');
+    if (!name || (slash && slash > name)) name = slash;
+    if (!*program || is_program(name ? name + 1 : program, "wt")) {
+        const char *exe = *program ? program : "wt.exe";
+        if (custom) return launch(exe, args, count, error, capacity);
+        // Terminal treats semicolons as command separators, even in path arguments.
+        char *folder = SDL_malloc(2 * strlen(path) + 1), *out = folder;
+        if (!folder) return result(false, error, capacity);
+        for (const char *p = path; *p; *out++ = *p++)
+            if (*p == ';') *out++ = '\\';
+        *out = 0;
+        // Window 0 is the most recent one. Without it Terminal starts another
+        // window by default. It creates the window when there is none.
+        const char *tab[] = {"-w", "0", "new-tab", "-d", folder};
+        bool ok = launch_with(NULL, exe, tab, SDL_arraysize(tab), args, count, error, capacity);
+        SDL_free(folder);
+        if (ok || *program) return ok;
+        // Windows PowerShell is available without the optional Terminal package.
+        wchar_t system[MAX_PATH];
+        char shell[4 * MAX_PATH + 64];
+        UINT n = GetSystemDirectoryW(system, SDL_arraysize(system));
+        if (!n || n >= SDL_arraysize(system) || !utf8(system, shell, 4 * MAX_PATH))
+            return result(SDL_SetError("Cannot find PowerShell"), error, capacity);
+        SDL_strlcat(shell, "\\WindowsPowerShell\\v1.0\\powershell.exe", sizeof shell);
+        return result(open_console(shell, NULL, 0, path), error, capacity);
+    }
+    return result(open_console(program, args, count, path), error, capacity);
 }
 
 bool open_with(const char *path, char *error, int capacity) {
@@ -112,11 +195,11 @@ bool open_with(const char *path, char *error, int capacity) {
 
 // Windows Terminal's execution alias need not contain any icon resources.
 // Ask the shell for the packaged app first, then try the executable.
-SDL_Surface *application_icon(bool terminal, const char *editor, char **file) {
+SDL_Surface *application_icon(bool terminal, const char *program, char **file) {
     (void)file;
     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     SHFILEINFOW info = {0};
-    if (terminal) {
+    if (terminal && (!*program || is_program(program, "wt"))) {
         PIDLIST_ABSOLUTE pidl = NULL;
         if (SUCCEEDED(SHParseDisplayName(
                 L"shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", NULL, &pidl, 0, NULL))) {
@@ -125,9 +208,10 @@ SDL_Surface *application_icon(bool terminal, const char *editor, char **file) {
         }
     }
     if (!info.hIcon) {
-        char program[4096];
-        const char *name = windows_program(terminal ? "wt.exe" : *editor ? editor : "notepad.exe",
-                                           program, sizeof program);
+        char found[4096];
+        const char *name = *program ? program : terminal ? "wt.exe"
+                         : find_vscode(found, sizeof found) ? found : "notepad.exe";
+        if (name != found) name = windows_program(name, found, sizeof found);
         wchar_t *exe = name ? native_path(name) : NULL;
         wchar_t path[32768];
         DWORD n = exe ? SearchPathW(NULL, exe, L".exe", SDL_arraysize(path), path, NULL) : 0;
@@ -160,25 +244,28 @@ SDL_Surface *application_icon(bool terminal, const char *editor, char **file) {
     return surface;
 }
 
-bool open_text_editor(const char *path, char *error, int capacity) {
-    if (!path || !*path) return result(SDL_SetError("Missing file to edit"), error, capacity);
-    // Resolve the trusted system executable independently of PATH and file associations.
+// Resolve the trusted system executable independently of PATH and file associations.
+static bool notepad(char *out, int size) {
     static const wchar_t suffix[] = L"\\notepad.exe";
     wchar_t system[MAX_PATH + SDL_arraysize(suffix)];
     UINT n = GetSystemDirectoryW(system, MAX_PATH);
-    if (!n || n >= MAX_PATH)
-        return result(SDL_SetError("Cannot locate the Windows system directory"), error, capacity);
+    if (!n || n >= MAX_PATH) return SDL_SetError("Cannot locate the Windows system directory");
     memcpy(system + n, suffix, sizeof suffix);
-    char editor[4 * SDL_arraysize(system)];
-    if (!utf8(system, editor, sizeof editor))
-        return result(SDL_SetError("Invalid Notepad path"), error, capacity);
+    return utf8(system, out, size) || SDL_SetError("Invalid Notepad path");
+}
 
+// Prefer VS Code, which also opens folders. Notepad is always there.
+bool open_text_editor(const char *path, char *error, int capacity) {
+    if (!path || !*path) return result(SDL_SetError("Missing file to edit"), error, capacity);
     char *file = SDL_strdup(path);
     if (!file) return result(SDL_OutOfMemory(), error, capacity);
     for (char *p = file; *p; ++p)
         if (*p == '/') *p = '\\';
     const char *args[] = {file};
-    bool ok = launch(editor, args, 1, error, capacity);
+    char editor[4096];
+    bool ok = find_vscode(editor, sizeof editor) && launch(editor, args, 1, error, capacity);
+    if (!ok) ok = notepad(editor, sizeof editor) ? launch(editor, args, 1, error, capacity)
+                                                 : result(false, error, capacity);
     SDL_free(file);
     return ok;
 }

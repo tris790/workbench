@@ -14,7 +14,7 @@ float scale = 1;
 const char *startup_dir;
 char *event_text;
 bool scripting;
-static SDL_Cursor *cursors[8];
+static SDL_Cursor *cursors[10];
 static Uint64 started, first, useful, event_ts, samples[2048];
 static unsigned sample_count;
 static float mouse_scale = 1;
@@ -65,7 +65,8 @@ void host_cursor(int shape) {
     static const SDL_SystemCursor kinds[] = {SDL_SYSTEM_CURSOR_DEFAULT,   SDL_SYSTEM_CURSOR_TEXT,
                                              SDL_SYSTEM_CURSOR_EW_RESIZE, SDL_SYSTEM_CURSOR_NS_RESIZE,
                                              SDL_SYSTEM_CURSOR_POINTER,   SDL_SYSTEM_CURSOR_MOVE,
-                                             SDL_SYSTEM_CURSOR_CROSSHAIR, SDL_SYSTEM_CURSOR_MOVE};
+                                             SDL_SYSTEM_CURSOR_CROSSHAIR, SDL_SYSTEM_CURSOR_MOVE,
+                                             SDL_SYSTEM_CURSOR_NWSE_RESIZE, SDL_SYSTEM_CURSOR_NESW_RESIZE};
     if (!cursors[shape])
         cursors[shape] = SDL_CreateSystemCursor(kinds[shape]);
     SDL_SetCursor(cursors[shape]);
@@ -132,6 +133,14 @@ static int event_string(int type, const char *s) {
     event_text = SDL_strdup(s ? s : "");
     return type;
 }
+// Hit testing uses whole pixels. The remainder keeps pen strokes smooth.
+static void locate(Input *out, float x, float y) {
+    double px = (double)x * mouse_scale, py = (double)y * mouse_scale;
+    out->x = (int)px;
+    out->y = (int)py;
+    out->fx = px - out->x;
+    out->fy = py - out->y;
+}
 // Coalesce only adjacent samples. A click, wheel event, key, or any other
 // event is a barrier. Relative movement still sums to the full pan distance.
 static void coalesce(SDL_Event *event) {
@@ -152,8 +161,7 @@ static void coalesce(SDL_Event *event) {
         if (event->motion.state & SDL_BUTTON_LMASK) {
             for (int i = 0; i < n; ++i) {
                 const SDL_MouseMotionEvent *m = i ? &batch[i - 1].motion : &event->motion;
-                stroke_points[point_count++] = (Input){.x = (int)(m->x * mouse_scale),
-                                                       .y = (int)(m->y * mouse_scale)};
+                locate(&stroke_points[point_count++], m->x, m->y);
             }
         }
         float dx = event->motion.xrel, dy = event->motion.yrel;
@@ -245,15 +253,13 @@ int host_poll(Input *out, int delay) {
     case SDL_EVENT_MOUSE_MOTION:
         coalesce(&e);
         event_ts = e.common.timestamp;
-        out->x = (int)(e.motion.x * mouse_scale);
-        out->y = (int)(e.motion.y * mouse_scale);
+        locate(out, e.motion.x, e.motion.y);
         out->dx = (int)roundf(e.motion.xrel * mouse_scale);
         out->dy = (int)roundf(e.motion.yrel * mouse_scale);
         return 6;
     case SDL_EVENT_MOUSE_BUTTON_UP:
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        out->x = (int)(e.button.x * mouse_scale);
-        out->y = (int)(e.button.y * mouse_scale);
+        locate(out, e.button.x, e.button.y);
         out->clicks = e.button.clicks;
         if (e.button.button == SDL_BUTTON_MIDDLE)
             return e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 20 : 21;

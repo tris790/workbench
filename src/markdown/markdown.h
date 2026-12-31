@@ -17,3 +17,12 @@ bool markdown_tick(Markdown *m);
 const char *markdown_status(Markdown *m);
 Uint64 markdown_revision(Markdown *m);
 void markdown_saved_revision(Markdown *m, Uint64 rev);
+
+// Read-only rendering for the preview pane. Returns NULL when the extension
+// is neither Markdown nor a known language.
+Markdown *markdown_viewer(const char *path, const char *text);
+void markdown_view(Markdown *m, Rect area);
+void markdown_scroll(Markdown *m, int lines);
+
+// Wait for image decoders abandoned by closed documents.
+void markdown_shutdown(void);
