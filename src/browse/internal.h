@@ -30,7 +30,7 @@ typedef struct {
     Directory *directory;
     int *order, count;
     unsigned *lookup, mask;
-    bool done;
+    bool done, nested;
 } View;
 
 typedef struct {
@@ -62,6 +62,7 @@ Directory *directory_create(void);
 void directory_mtp(Directory *, const char *path, atomic_int *revision);
 Directory *directory_snapshot(const Directory *);
 void directory_release(Directory *);
+bool directory_add(Directory *, const char *name, Item);
 Reader *reader_open(const char *path, Directory *);
 void reader_close(Reader *);
 bool reader_batch(Reader *, Directory *, int limit, atomic_int *revision);
@@ -70,5 +71,17 @@ bool reader_changed(Reader *);
 
 View *order_directory(Reader *, Directory *, Ordering, Revision);
 View *order_matches(View *, const char *query, Revision);
+// Highest key first. Equal keys fall back to the name.
+View *order_ranked(Directory *, const uint64_t *keys, Revision);
 int view_index(const View *, const char *name);
 void view_release(View *);
+
+// A nested search owns its walkers. Opening, ranking and closing belong to
+// one session worker. Closing waits for filesystem calls in progress.
+typedef struct Search Search;
+
+Search *search_open(const char *root, bool hidden, const char *skip);
+bool search_done(Search *);
+// New rows, or NULL while there is nothing to add to an already answered request.
+View *search_rank(Search *, const char *query, bool request, Revision, bool *failed);
+void search_close(Search *);

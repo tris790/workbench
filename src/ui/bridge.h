@@ -11,6 +11,7 @@ typedef struct {
 typedef struct {
     Browser *browser;
     char *path, *query;
+    bool nested;
     Selection selection, saved;
 } Listing;
 extern Listing listings[PANES];

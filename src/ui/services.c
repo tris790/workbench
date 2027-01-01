@@ -578,6 +578,8 @@ bool host_send(SLICE(key), SLICE(value)) {
         ok = s && canvas_set_style(s);
     else if (IS(key, "clipboard"))
         ok = SDL_SetClipboardText(s);
+    else if (IS(key, "search-skip"))
+        browser_skip(s ? s : "");
     else if (IS(key, "preview"))
         preview_select(s);
     else if (IS(key, "capture")) {

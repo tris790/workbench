@@ -136,7 +136,7 @@ priv fn paint_pane(a: App,p: Pane,hit: Hover,mut tip: Rect) needs { Native } {
         }
         let err = fetch("error",p.id,0)
         if n==0 || err!="" {
-            let msg = if err!="" { err.clone() } else if !Native.done(p.id) { "Loading…" }
+            let msg = if err!="" { err.clone() } else if !Native.done(p.id) { if p.nested { "Searching…" } else { "Loading…" } }
                 else if p.query.text!="" { "No matches · Esc to clear" } else { "Empty folder" }
             let y = if n==0 { area.y } else { area.y+area.h-BAR_HEIGHT }
             if n>0 { fill(area.x,y,area.w,BAR_HEIGHT,0x272c40) }
@@ -147,14 +147,14 @@ priv fn paint_pane(a: App,p: Pane,hit: Hover,mut tip: Rect) needs { Native } {
             Native.fill(thumb(p,row),if a.drag=="scroll" {0x92b9ff} else {0x45495f})
         }
     }
-    if p.query.text!="" || (active && a.mode=="" && a.composition!="") {
-        let field = filter_box(b)
+    if filtering(p) || (active && a.mode=="" && a.composition!="") {
+        let field = filter_box(p)
         let y = field.y
         let center = y+BAR_HEIGHT/2
-        fill(b.x,y,b.w,BAR_HEIGHT,0x262b40)
-        fill(b.x,y,b.w,1,0x5777aa)
-        Native.icon("Search","",rect(b.x+9,center-7,15,15))
-        if active && a.mode=="" { paint_edit(p.query,field,a.composition,"") }
+        fill(b.x,y,b.w,BAR_HEIGHT,if p.nested { 0x3b3420 } else { 0x262b40 })
+        fill(b.x,y,b.w,1,if p.nested { 0xe3b341 } else { 0x5777aa })
+        Native.icon(if p.nested { "Nested" } else { "Search" },"",rect(b.x+9,center-7,15,15))
+        if active && a.mode=="" { paint_edit(p.query,field,a.composition,if p.nested { "Search nested folders" } else { "" }) }
         else { text(p.query.text,field.x,center,field.w,0xd9ddef) }
     }
 }
@@ -366,7 +366,7 @@ priv fn paint(mut a: App) needs { Native } {
     if progress>=-1 {
         let w=std.num.min(640,Native.width()-24)
         let x=(Native.width()-w)/2
-        let y=Native.height()-if a.panes[a.focus].query.text=="" { 84 } else { 84+BAR_HEIGHT }
+        let y=Native.height()-if filtering(a.panes[a.focus]) { 84+BAR_HEIGHT } else { 84 }
         Native.panel(rect(x,y,w,72))
         text(get("progress"),x+13,y+17,w-26,0xd9ddef)
         let track=w-26
@@ -384,7 +384,7 @@ priv fn paint(mut a: App) needs { Native } {
         let msg=a.notice.clone()
         let w=std.num.min(Native.width()-24,Native.measure(msg,0)+26)
         let x=(Native.width()-w)/2
-        let y=Native.height()-if a.panes[a.focus].query.text=="" { 48 } else { 48+BAR_HEIGHT }
+        let y=Native.height()-if filtering(a.panes[a.focus]) { 48+BAR_HEIGHT } else { 48 }
         Native.panel(rect(x,y,w,36))
         text(msg,x+13,y+18,w-26,0xd9ddef)
     }

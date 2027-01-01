@@ -23,6 +23,8 @@ priv struct Pane {
     path: str
     query: Edit = Edit {}
     query_history: EditHistory = EditHistory {}
+    // The filter searches every folder below cwd by relative path.
+    nested: bool = false
     term: str = ""
     back: Vec<str> = []
     forward: Vec<str> = []
@@ -125,8 +127,20 @@ priv struct App {
 priv const BAR_HEIGHT: i32 = 28
 priv const LIST_INSET: i32 = 25
 
+// A nested search keeps its bar while the query is empty. The folder's own
+// entries stay listed until something is typed.
+priv fn filtering(p: Pane) -> bool { p.nested || p.query.text!="" }
+
+priv fn nested_rows(p: Pane) -> bool { p.nested && p.term!="" }
+
+// The folder holding the highlighted entry. Nested entries are relative paths.
+priv fn entry_folder(p: Pane) -> str {
+    if p.pos.name.contains("/") { return parent(current(p)) }
+    p.path.clone()
+}
+
 priv fn list_box(p: Pane) -> Rect {
-    let extra: i32 = if p.query.text == "" { 0 } else { BAR_HEIGHT }
+    let extra: i32 = if filtering(p) { BAR_HEIGHT } else { 0 }
     rect(p.box.x+LIST_INSET, p.box.y+BAR_HEIGHT+LIST_INSET,
         p.box.w-2*LIST_INSET, p.box.h-BAR_HEIGHT-2*LIST_INSET-extra)
 }
@@ -144,7 +158,7 @@ priv fn current(p: Pane) -> str {
 
 priv fn request(mut p: Pane, hidden: bool, refresh: bool) needs { Native } {
     if p.document!="" || p.path=="" { return }
-    Native.request(p.id, p.path, match_text(p.term), p.sort, p.desc, hidden, refresh)
+    Native.request(p.id, p.path, match_text(p.term), p.sort, p.desc, hidden, nested_rows(p), refresh)
     p.pending = true
 }
 
@@ -164,6 +178,7 @@ priv fn navigate(mut p: Pane, path: str, record: bool, hidden: bool) needs { Nat
     p.path = path.clone()
     p.term = ""
     p.query = Edit {}
+    p.nested = false
     p.pos = Position {}
     Native.selection(p.id, 5, 0, 0)
     request(mut p,hidden,false)
@@ -172,7 +187,7 @@ priv fn navigate(mut p: Pane, path: str, record: bool, hidden: bool) needs { Nat
 priv fn change_filter(mut p: Pane, move edit: Edit, home: str, hidden: bool, typed: bool) needs { Native } {
     // A previously traversed component is still a directory if a deletion
     // leaves the caret just before its slash. Keep the edit buffer literal.
-    edit.boundary = edit.text!="" && !edit.text.ends_with("/") && p.query.text.starts_with("${edit.text}/")
+    edit.boundary = !p.nested && edit.text!="" && !edit.text.ends_with("/") && p.query.text.starts_with("${edit.text}/")
     remember_edit(mut p.query_history,p.query,edit,Native.now(),typed)
     filter(mut p,edit,home,hidden)
 }
@@ -196,7 +211,7 @@ priv fn filter(mut p: Pane, edit: Edit, home: str, hidden: bool) needs { Native 
     }
     p.query = edit.clone()
     let input = if edit.boundary { "${edit.text}/" } else { edit.text.clone() }
-    let (path,term) = search_scope(p.cwd, input, home)
+    let (path,term) = if p.nested { (p.cwd.clone(),edit.text.clone()) } else { search_scope(p.cwd, input, home) }
     p.auto_pick = edit.text!="" || p.pos.name==""
     p.enter_pending = false
     p.following = ""
@@ -255,7 +270,7 @@ priv fn update_pane(mut p: Pane, row: i32) -> bool needs { Native } {
             if i >= 0 { pick(mut p,i,false,false,row) }
             p.desired = ""
         }
-        if p.auto_pick && p.desired=="" && Native.count(p.id)>0 && (p.pos.name=="" || changed) {
+        if p.auto_pick && p.desired=="" && Native.count(p.id)>0 && (!p.nested || Native.fresh(p.id)) && (p.pos.name=="" || changed) {
             let queued=p.enter_pending
             let tail=std.mem.replace(mut p.following,"")
             pick(mut p,0,false,false,0)

@@ -8,6 +8,7 @@ priv struct PaneInfo {
     modified: bool = false
     status: str = ""
     filter: str
+    nested: bool = false
     cursor: str
     selected: i32
     rows: i32
@@ -70,7 +71,7 @@ priv fn snapshot(a: App) -> str needs { Native } {
             continue
         }
         s.panes.push(PaneInfo {
-            path:p.path.clone(),filter:p.query.text.clone(),cursor:p.pos.name.clone(),
+            path:p.path.clone(),filter:p.query.text.clone(),nested:p.nested,cursor:p.pos.name.clone(),
             selected:Native.picks(id),rows:Native.count(id),offset:p.pos.offset,
             busy:Native.busy(id), error:fetch("error",id,0),bounds:[r.x,r.y,r.w,r.h],
         })
@@ -99,7 +100,7 @@ priv fn automate(mut a: App, line: str) needs { Native } {
     if a.last_failure!="" && !(cmd is "state" | "list" | "quit" | "recover" | "metrics" | "wait" | "cancel") {
         return
     }
-    if cmd is "key" | "text" | "scroll" | "wheel" | "click" | "middle" | "motion" | "filter" | "select" {
+    if cmd is "key" | "text" | "scroll" | "wheel" | "click" | "middle" | "motion" | "filter" | "nested" | "select" {
         let _=Native.send("measure","")
     }
     if cmd=="quit" { a.running=false }

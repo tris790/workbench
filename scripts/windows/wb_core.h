@@ -11,6 +11,11 @@ uint32_t wb_marks(const uint8_t *query, size_t query_len, const uint8_t *name, s
                   uint32_t *positions, size_t positions_len);
 bool wb_score(const uint8_t *names, size_t names_len, const uint32_t *offsets, size_t offsets_len,
               const uint8_t *query, size_t query_len, int32_t *scores, size_t scores_len);
+uint32_t wb_path_marks(const uint8_t *query, size_t query_len, const uint8_t *path, size_t path_len,
+                       uint32_t *positions, size_t positions_len);
+bool wb_rank(const uint8_t *paths, size_t paths_len, const uint32_t *offsets, size_t offsets_len,
+             const uint32_t *leaves, size_t leaves_len, const uint8_t *query, size_t query_len,
+             int32_t *scores, size_t scores_len);
 int32_t blood_thread_enter(void);
 void blood_thread_leave(void);
 int32_t blood_last_trap_code(void);

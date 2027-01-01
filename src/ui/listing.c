@@ -9,7 +9,7 @@ Listing listings[PANES];
 static SDL_Thread *text_worker;
 
 void host_request(uint64_t id, SLICE(path), SLICE(query), int32_t sort, bool descending, bool hidden,
-                  bool refresh) {
+                  bool nested, bool refresh) {
     if (id >= PANES)
         return;
     Listing *l = &listings[id];
@@ -26,7 +26,8 @@ void host_request(uint64_t id, SLICE(path), SLICE(query), int32_t sort, bool des
     SDL_free(l->query);
     l->path = folder;
     l->query = filter;
-    browser_request(l->browser, folder, filter, (Sort)sort, descending, hidden, refresh);
+    l->nested = nested;
+    browser_request(l->browser, folder, filter, (Sort)sort, descending, hidden, nested, refresh);
 }
 
 bool host_update(uint64_t id) {
@@ -39,6 +40,10 @@ int32_t host_count(uint64_t id) {
 
 bool host_done(uint64_t id) {
     return id < PANES && browser_done(listings[id].browser);
+}
+
+bool host_fresh(uint64_t id) {
+    return id < PANES && browser_fresh(listings[id].browser);
 }
 
 bool host_busy(uint64_t id) {
@@ -93,6 +98,10 @@ static int lower_bound(const Selection *s, const char *name) {
 static bool flipped(const Selection *s, const char *name) {
     int i = lower_bound(s, name);
     return i < s->changes && !strcmp(s->toggles[i], name);
+}
+
+static bool chosen(const Selection *s, const char *name) {
+    return in_range(s, name) != flipped(s, name);
 }
 
 static void toggle(Selection *s, const char *name) {
@@ -172,7 +181,7 @@ bool host_picked(uint64_t id, int position) {
     if (!s->count)
         return false;
     const char *name = browser_entry(l->browser, position).name;
-    return in_range(s, name) != flipped(s, name);
+    return chosen(s, name);
 }
 
 int32_t host_picks(uint64_t id) {
@@ -186,6 +195,7 @@ typedef struct {
     Selection selection;
     char *directory, *path;
     int row, extra;
+    bool prune;
 } Sources;
 
 static void release_sources(void *ctx) {
@@ -198,7 +208,23 @@ static void release_sources(void *ctx) {
     SDL_free(src);
 }
 
-static Sources *snapshot(const Selection *s, const char *directory) {
+// Nested results can include a folder along with entries inside it. A file
+// operation on the folder already covers those.
+static bool covered(const Selection *s, const char *name) {
+    const char *slash = strchr(name, '/');
+    if (!slash) return false;
+    char *folder = SDL_strdup(name);
+    bool found = false;
+    for (; folder && slash && !found; slash = strchr(slash + 1, '/')) {
+        folder[slash - name] = 0;
+        found = chosen(s, folder);
+        folder[slash - name] = '/';
+    }
+    SDL_free(folder);
+    return found;
+}
+
+static Sources *snapshot(const Selection *s, const char *directory, bool prune) {
     if (!s->count || !directory) {
         SDL_SetError("Select a file or folder first");
         return NULL;
@@ -226,6 +252,16 @@ static Sources *snapshot(const Selection *s, const char *directory) {
             ++out->changes;
         }
     }
+    if (prune && browser_nested(s->view)) {
+        src->prune = true;
+        out->count = 0;
+        for (int i = s->start; i <= s->end; ++i) {
+            const char *name = browser_entry(s->view, i).name;
+            out->count += !flipped(s, name) && !covered(s, name);
+        }
+        for (int i = 0; i < s->changes; ++i)
+            out->count += !in_range(s, s->toggles[i]) && !covered(s, s->toggles[i]);
+    }
     return src;
 failed:
     release_sources(src);
@@ -239,14 +275,14 @@ static const char *next_source(void *ctx) {
     const char *name = NULL;
     while (src->row <= s->end) {
         const char *candidate = browser_entry(s->view, src->row++).name;
-        if (!flipped(s, candidate)) {
+        if (!flipped(s, candidate) && !(src->prune && covered(s, candidate))) {
             name = candidate;
             break;
         }
     }
     while (!name && src->extra < s->changes) {
         const char *candidate = s->toggles[src->extra++];
-        if (!in_range(s, candidate))
+        if (!in_range(s, candidate) && !(src->prune && covered(s, candidate)))
             name = candidate;
     }
     SDL_free(src->path);
@@ -335,7 +371,7 @@ static bool finish_text(int ok) {
 static bool copy_paths(Listing *l, char *target) {
     if (!l->selection.count)
         return set_paths(target);
-    Sources *src = snapshot(&l->selection, l->path);
+    Sources *src = snapshot(&l->selection, l->path, false);
     if (!src)
         return false;
     atomic_store(&cancel_text, 0);
@@ -354,7 +390,7 @@ static bool act(Listing *l, SLICE(op), char *destination) {
     if (IS(op, "drag-out")) {
         if (l->path && SDL_strncmp(l->path, "mtp:/", 5) == 0)
             return SDL_SetError("Copy phone files to a local folder before dragging to another app");
-        Sources *src = snapshot(&l->selection, l->path);
+        Sources *src = snapshot(&l->selection, l->path, true);
         if (!src)
             return false;
         bool ok = drag_start(src->selection.count, src, next_source);
@@ -372,7 +408,7 @@ static bool act(Listing *l, SLICE(op), char *destination) {
     if (IS(op, "copy-path"))
         return copy_paths(l, destination);
     if (IS(op, "copy") || IS(op, "cut")) {
-        Sources *src = snapshot(&l->selection, l->path);
+        Sources *src = snapshot(&l->selection, l->path, true);
         if (!src)
             return false;
         release_sources(clipboard);
@@ -394,7 +430,7 @@ static bool act(Listing *l, SLICE(op), char *destination) {
         if (!clipboard)
             return SDL_SetError("No files on the clipboard");
         operation = cut ? OP_MOVE : OP_COPY;
-        src = snapshot(&clipboard->selection, clipboard->directory);
+        src = snapshot(&clipboard->selection, clipboard->directory, true);
     } else {
         if (IS(op, "transfer"))
             operation = OP_COPY;
@@ -410,7 +446,7 @@ static bool act(Listing *l, SLICE(op), char *destination) {
             operation = OP_DELETE;
         else
             return SDL_SetError("Unknown operation");
-        src = snapshot(&l->selection, l->path);
+        src = snapshot(&l->selection, l->path, true);
     }
     if (!src)
         return false;
@@ -525,7 +561,7 @@ const char *selection_path(uint64_t id, int index) {
     last = index;
     if (index == 0) {
         release_sources(args_source);
-        args_source = snapshot(&listings[id].selection, listings[id].path);
+        args_source = snapshot(&listings[id].selection, listings[id].path, false);
     }
     if (!args_source)
         return "";

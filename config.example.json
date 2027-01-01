@@ -16,6 +16,7 @@
   "showHidden": false,
   "thumbnails": true,
   "smoothScroll": true,
+  "searchSkip": [".git", "node_modules"],
   "places": [
     { "name": "Home", "path": "~" },
     { "name": "Downloads" },

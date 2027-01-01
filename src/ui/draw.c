@@ -371,8 +371,18 @@ static void outline(float x, float y, float w, float h) {
 
 static bool navigation_icon(SLICE(name), float x, float y) {
     bool active = IS(name, "PlacesActive");
-    color(active ? 0x8bb4fa : 0xabb7d2);
-    if (active || IS(name, "Places")) {
+    bool nested = IS(name, "Nested");
+    color(active ? 0x8bb4fa : nested ? 0xffcf5c : 0xabb7d2);
+    if (nested) {
+        // A lens beside a folder branching into two levels.
+        outline(x + 1, y + 1, 9, 9);
+        SDL_RenderLine(renderer, x + 9, y + 9, x + 13, y + 13);
+        fill(x + 20, y + 1, 5, 3, 0xffcf5c);
+        stroke(x + 20, y, (SDL_FPoint[]){{2, 4}, {2, 12}, {6, 12}}, 3);
+        SDL_RenderLine(renderer, x + 22, y + 7, x + 26, y + 7);
+        fill(x + 27, y + 6, 5, 3, 0xffcf5c);
+        fill(x + 27, y + 11, 5, 3, 0xffcf5c);
+    } else if (active || IS(name, "Places")) {
         if (active)
             outline(x - 4, y - 4, 24, 23);
         outline(x + 1, y + 1, 13, 13);
@@ -440,6 +450,45 @@ void host_icon(SLICE(name), SLICE(file), const Rect *b) {
     icon(n, f, b->x, b->y, false);
     SDL_free(n);
     SDL_free(f);
+}
+// A nested result leads with its folder in a quieter color. When space runs
+// out the start of that folder goes first, so the name stays readable.
+static bool path_label(const char *s, size_t n, float x, float y, float width, uint32_t c, uint32_t folder_color,
+                       const uint32_t *marks, uint32_t hits, const Rect *active) {
+    const char *slash = strrchr(s, '/');
+    size_t split = slash ? (size_t)(slash - s) + 1 : 0, start = 0;
+    int room = (int)((width + 0.5f) / ADVANCE), total = (int)text_cells(s, n, NULL);
+    bool cut = total > room;
+    if (split && cut) {
+        Uint8 local[512], *cells = split <= sizeof local ? local : SDL_malloc(split);
+        int left = cells ? (int)text_cells(s, split, cells) : 0;
+        int spare = room - 1 - (total - left);
+        if (!cells)
+            start = split;
+        while (start < split && (left > spare || !cells[start]))
+            left -= cells[start++];
+        if (cells != local)
+            SDL_free(cells);
+        if (spare >= 0) {
+            draw_text("…", x, y, ADVANCE, REGULAR, folder_color);
+            x += ADVANCE;
+            width -= ADVANCE;
+        }
+    }
+    for (int part = 0; part < 2; ++part) {
+        size_t from = part ? split : start, to = part ? n : split;
+        if (from >= to)
+            continue;
+        uint32_t local[1024], count = 0;
+        for (uint32_t i = 0; i < hits; ++i)
+            if (marks[i] >= from && marks[i] < to)
+                local[count++] = marks[i] - (uint32_t)from;
+        label(s + from, to - from, x, y, width, REGULAR, part ? c : folder_color, local, count, active);
+        int used = (int)text_cells(s + from, to - from, NULL) * ADVANCE;
+        x += used;
+        width -= used;
+    }
+    return cut;
 }
 void format_bytes(char *out, size_t n, uint64_t bytes) {
     double v = (double)bytes;
@@ -512,8 +561,12 @@ bool host_row(uint64_t id, int i, const Rect *b, int flags) {
     uint32_t marks[1024], hits = 0;
     size_t n = strlen(entry.label);
     if (*l->query)
-        hits = wb_marks((const uint8_t *)l->query, strlen(l->query), (const uint8_t *)entry.label, n,
-                        marks, SDL_arraysize(marks));
+        hits = (l->nested ? wb_path_marks : wb_marks)((const uint8_t *)l->query, strlen(l->query),
+                                                      (const uint8_t *)entry.label, n, marks,
+                                                      SDL_arraysize(marks));
+    if (l->nested)
+        return path_label(entry.label, n, name_x, text_y, r - name_x, active ? 0x151e32 : 0xd9ddef, sub, marks,
+                          hits, active ? b : NULL);
     return label(entry.label, n, name_x, text_y, r - name_x, REGULAR, active ? 0x151e32 : 0xd9ddef, marks,
                  hits, active ? b : NULL);
 }

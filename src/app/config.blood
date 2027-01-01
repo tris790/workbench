@@ -37,6 +37,8 @@ priv struct Settings {
     hidden: bool = false
     thumbs: bool = true
     smooth: bool = true
+    // Nested searches list these folders without entering them.
+    skip: Vec<str> = [".git","node_modules"]
     places: Vec<Place> = [Place {name:"Home"}, Place {name:"Downloads"}, Place {name:"Pictures"}, Place {name:"Documents"}]
     quick: Vec<Shortcut> = []
     has_quick: bool = false
@@ -80,6 +82,10 @@ priv fn parse_settings(source: str) -> Settings fails { std.json.Bad } {
         hidden: doc.bool_or("showHidden",false)?,
         thumbs: doc.bool_or("thumbnails",true)?,
         smooth: doc.bool_or("smoothScroll",true)?,
+    }
+    settings.skip = arguments(doc,"searchSkip",settings.skip)?
+    for name in settings.skip {
+        if name=="" || name.contains("/") || name.contains("\n") { fail std.json.Bad { at: 0, expected: "folder name", found: .Other } }
     }
     if doc.get_field("places")? is .Some(list) {
         let rows = list
@@ -147,6 +153,7 @@ priv fn apply_settings(mut a: App, config: Settings) needs { Native } {
         }
     }
     a.settings=config.clone()
+    let _=Native.send("search-skip",std.text.join(config.skip,"\n"))
     // Older configs predate the icon row. Preserve their contents and use the
     // shipped JSON for that field only. An explicit empty array always wins.
     if !config.has_quick {

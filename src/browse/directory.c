@@ -90,7 +90,7 @@ Directory *directory_snapshot(const Directory *src) {
     return d;
 }
 
-static bool append(Directory *d, const char *name, Item item) {
+bool directory_add(Directory *d, const char *name, Item item) {
     // Blood paths are UTF-8. Never publish a lossy replacement string that
     // could resolve to a different, valid file on the same POSIX volume.
     const char *end;
@@ -124,7 +124,7 @@ static bool mtp_item(void *opaque, const char *name, bool directory, uint64_t si
         strchr(name, '/') || strchr(name, '\\')) return true;
     Item item = {.metadata = {.modified = modified, .size = size}, .ready = 1,
                  .directory = directory, .hidden = name[0] == '.'};
-    return append(ctx->directory, name, item);
+    return directory_add(ctx->directory, name, item);
 }
 
 void directory_mtp(Directory *d, const char *path, atomic_int *revision) {
@@ -236,14 +236,34 @@ bool reader_batch(Reader *r, Directory *d, int limit, atomic_int *revision) {
                      .ready = 1,
                      .metadata = {(int64_t)(ticks / 10000000) - 11644473600LL,
                                   ((uint64_t)f->nFileSizeHigh << 32) | f->nFileSizeLow, ticks}};
-        if (!append(d, name, item)) return false;
+        if (!directory_add(d, name, item)) return false;
     }
     return true;
 }
 
 void reader_metadata(Reader *r, Directory *d, int id) {
-    // WIN32_FIND_DATAW already has both columns.
-    (void)r; (void)d; (void)id;
+    // A listing already has both columns from WIN32_FIND_DATAW. Only nested
+    // results need a lookup.
+    Item *item = d->items + id;
+    if (!r->path || atomic_load(&item->ready)) return;
+    wchar_t *name = g_utf8_to_utf16(filename(d, id), -1, NULL, NULL, NULL);
+    size_t n = wcslen(r->path), length = name ? wcslen(name) : 0;
+    wchar_t *path = malloc((n + length + 2) * sizeof(*path));
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    if (name && path) {
+        memcpy(path, r->path, n * sizeof(*path));
+        if (n && path[n-1] != L'\\' && path[n-1] != L'/') path[n++] = L'\\';
+        for (size_t i = 0; i <= length; ++i) path[n + i] = name[i] == L'/' ? L'\\' : name[i];
+        if (GetFileAttributesExW(path, GetFileExInfoStandard, &info)) {
+            uint64_t ticks = ((uint64_t)info.ftLastWriteTime.dwHighDateTime << 32)
+                          | info.ftLastWriteTime.dwLowDateTime;
+            item->metadata = (Metadata){(int64_t)(ticks / 10000000) - 11644473600LL,
+                                        ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow, ticks};
+        }
+    }
+    free(path);
+    g_free(name);
+    atomic_store(&item->ready, 1);
 }
 
 bool reader_changed(Reader *r) {
@@ -335,7 +355,7 @@ bool reader_batch(Reader *r, Directory *d, int limit, atomic_int *revision) {
                      .hidden = e->d_name[0] == '.'};
         if (item.symlink || e->d_type == DT_UNKNOWN)
             inspect(dirfd(r->dir), e->d_name, &item, true);
-        if (!append(d, e->d_name, item)) return false;
+        if (!directory_add(d, e->d_name, item)) return false;
     }
     return true;
 }

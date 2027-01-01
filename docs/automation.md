@@ -21,6 +21,7 @@ Agents can keep the child alive and write multiple batches. Send `wait` followed
 | `wait 300` | Delay the next command by 300 ms while the UI continues running |
 | `cd PATH`, `parent`, `back`, `forward`, `home`, `refresh` | Navigate the focused pane. Path arguments can be relative |
 | `filter QUERY`, `filter`, `commit` | Set the query, close the filter as Escape does or keep its current directory |
+| `nested`, `nested QUERY` | Toggle the nested search as Ctrl+F does, or set its query. Names in `list` and `select` are then paths relative to the folder. `state` reports `nested` for each pane |
 | `select NAME`, `extend NAME`, `toggle NAME`, `all`, `clear`, `open` | Select by exact displayed basename, modify selection or open the cursor. Use `wait` after changing location or filter before selecting by name |
 | `scroll ROWS` | Scroll by a signed number of rows |
 | `focus N`, `next`, `previous`, `layout N` | Focus a one-based pane or choose a preset from 1 to 4 |
@@ -71,6 +72,10 @@ On Linux, run `bash scripts/test-launch.sh` after building. It needs `jq` and a 
 ## Restart checks
 
 Run `python3 scripts/test-folders.py` after building. It restarts Workbench with a temporary config and checks that each pane reopens in its folder, including after a swap, a split and a deleted folder. It also checks that only two clicks on the same entry open it.
+
+## Nested search checks
+
+Run `python3 scripts/test-nested.py` after building. It searches a temporary tree and checks matching, skipped folders, links, Unicode names, renaming, copying and deleting nested results.
 
 ## File drag checks
 

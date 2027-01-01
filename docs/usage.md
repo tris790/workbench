@@ -4,6 +4,10 @@
 
 Type a few letters to narrow the active pane. The first match is selected. For example, type `fld1` and press Enter on `folder1`. The filter becomes `folder1/`. Type again to search inside. Deleting `/folder2/bla` from `folder1/folder2/bla` shows the contents of `folder1`. Escape closes the filter and stays in the folder it reached, with the same entry highlighted. Alt+Left returns to the previous folder. Ctrl+Enter also keeps the current search folder. If the filter never left the original folder, or its folder cannot be read, Escape restores the pre-search selection and scroll position. Erasing the whole filter always does. Only immediate children are matched. Both `./` and `../` move up in the filter. Use `/` for the filesystem root and `~/` for home.
 
+Press **Ctrl+F** to search every folder below the current one. The filter bar turns yellow and shows a folder tree icon. Results appear while the search runs, as paths relative to the folder, with the best match first and file names ranked above folder names. Separate terms with spaces to require all of them, so `src main` finds `src/app/main.c`. Enter opens a folder, or goes to the folder of a file and selects it. Double-click a file to open it directly. Press Ctrl+F again to filter only the current folder with the same text. Escape, or Backspace in an empty bar, closes the search.
+
+Nested search follows the hidden files setting and never enters symbolic links. It lists the folders named in `searchSkip` in the config without looking inside them. The default is `[".git", "node_modules"]`. Results show the best 4,096 matches, so Ctrl+A selects at most those. Press F5 to pick up files created since the search started. Phone storage cannot be searched.
+
 | Action | Controls |
 | --- | --- |
 | Find commands and settings | F1, Ctrl+Shift+P or right-click the path |
@@ -12,6 +16,7 @@ Type a few letters to narrow the active pane. The first match is selected. For e
 | Switch panes or browse devices | Tab, Shift+Tab, Alt+D |
 | Jump to a folder | Click its name in the path bar |
 | Read a long name | Rest the pointer on an abbreviated file or folder to see its full name |
+| Search nested folders | Ctrl+F. Press it again to return to the normal filter |
 | Edit path | Click a slash or empty space in the path bar, or press Ctrl+L. Enter navigates and Escape cancels |
 | Navigate | Backspace or Alt+Up, Alt+Left/Right, Alt+Home, F5 |
 | Select | Arrows, Home, End, Page Up/Down, Shift range, Ctrl-click, Ctrl+A |

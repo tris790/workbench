@@ -19,6 +19,7 @@ priv fn register(mut a: App) {
     command(mut a,"export-transparent","Export canvas with transparent background…","")
     command(mut a,"devices","Drives and devices","Alt+D")
     command(mut a,"places","Quick navigation","Alt+P")
+    command(mut a,"nested","Search nested folders","Ctrl+F")
     command(mut a,"commit","Keep current search folder","Ctrl+Enter")
     command(mut a,"path","Edit path","Ctrl+L")
     command(mut a,"parent","Parent directory","Alt+Up")
@@ -328,6 +329,7 @@ priv fn browse_to(mut a: App, dest: str) needs { Native } {
 priv fn close_filter(mut a: App) needs { Native } {
     let id=a.focus
     a.panes[id].query_history=EditHistory {}
+    a.panes[id].nested=false
     if a.panes[id].query.text=="" { return }
     let folder=a.panes[id].path.clone()
     if folder==a.panes[id].cwd || fetch("error",id,0)!="" {
@@ -337,6 +339,22 @@ priv fn close_filter(mut a: App) needs { Native } {
     let name=a.panes[id].pos.name.clone()
     navigate(mut a.panes[id],folder,true,a.settings.hidden)
     if name!="" { a.panes[id].desired=move name }
+}
+
+// Switch the filter between this folder and everything below it, keeping the
+// query. A filter that moved to another folder searches from there.
+priv fn toggle_nested(mut a: App) needs { Native } {
+    let id=a.focus
+    let hidden=a.settings.hidden
+    let start=!a.panes[id].nested
+    let folder=a.panes[id].path.clone()
+    if start && folder.starts_with("mtp:/") { reject(mut a,"Phone storage cannot be searched");return }
+    let text=if start { a.panes[id].term.clone() } else { a.panes[id].query.text.clone() }
+    if folder!=a.panes[id].cwd { navigate(mut a.panes[id],folder,true,hidden) }
+    else { close_filter(mut a) }
+    a.panes[id].nested=start
+    a.preview_focus=false
+    if text!="" { filter(mut a.panes[id],editor(text,false),a.home,hidden) }
 }
 
 priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
@@ -356,7 +374,7 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
     if op is "mkdir" | "new-file" | "rename" {
         if op == "rename" && n != 1 { reject(mut a,"Select one item to rename");return }
         if name == "" {
-            let value = if op == "rename" { a.panes[id].pos.name.clone() } else { "" }
+            let value = if op == "rename" { leaf(a.panes[id].pos.name) } else { "" }
             overlay(mut a,op,value)
             return
         }
@@ -364,8 +382,8 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
             reject(mut a,"Enter a single file or folder name")
             return
         }
-        target = join(folder,name)
-    }
+        target = join(if op == "rename" { entry_folder(a.panes[id]) } else { folder.clone() },name)
+    } else if n==1 && (op is "compress" | "decompress") { target = entry_folder(a.panes[id]) }
     if n==1 && !(op is "undo" | "redo" | "empty-trash" | "paste" | "mkdir" | "new-file") && Native.single(id)!=a.panes[id].pos.index {
         reject(mut a,"Selection changed · select the item again")
         return
@@ -380,7 +398,8 @@ priv fn do_file(mut a: App, op: str, name: str) needs { Native } {
         }
         a.working = true
         a.next_job = 0
-        a.job_name = name.clone()
+        let old=a.panes[id].pos.name.clone()
+        a.job_name = if op=="rename" && old.contains("/") { join(parent("/$old"),name)[1..].clone() } else { name.clone() }
         a.job_path = folder.clone()
         a.job_pane = id
     }
@@ -476,7 +495,7 @@ priv fn run_shortcut(mut a: App, action: Shortcut) needs { Native } {
     }
     let pane=a.panes[a.focus]
     let target=target_type(pane)
-    let folder=pane.path.clone()
+    let folder=if target is "file" | "folder" { entry_folder(pane) } else { pane.path.clone() }
     let distro=wsl_distro(folder,a.windows)
     if folder.starts_with("mtp:/") || !shortcut_matches(item,target,distro) {
         reject(mut a,"Action unavailable here")
@@ -553,7 +572,7 @@ priv fn action(mut a: App, line: str) needs { Native } {
     if cmd is "undo" | "redo" {
         if kind!="" {
             let _=document_event(a.panes[id],3,a.mouse,if cmd=="undo" {"Ctrl+Z"} else {"Ctrl+Shift+Z"})
-        } else if a.panes[id].query.text!="" || !a.panes[id].query_history.undo.is_empty() || !a.panes[id].query_history.redo.is_empty() {
+        } else if filtering(a.panes[id]) || !a.panes[id].query_history.undo.is_empty() || !a.panes[id].query_history.redo.is_empty() {
             let q=a.panes[id].query.clone()
             let restored=recall_edit(mut a.panes[id].query_history,q,cmd=="redo")
             filter(mut a.panes[id],restored,a.home,hidden)
@@ -579,7 +598,8 @@ priv fn action(mut a: App, line: str) needs { Native } {
             a.origin_y = a.panes[id].box.y+53+std.num.max(i,0)*row-a.panes[id].pos.offset
         }
         overlay(mut a,cmd,initial)
-    } else if cmd == "commit" {
+    } else if cmd == "commit" && a.panes[id].nested { close_filter(mut a) }
+    else if cmd == "commit" {
         let folder=a.panes[id].path.clone()
         browse_to(mut a,folder)
     } else if cmd == "cd" { browse_to(mut a,arg) }
@@ -596,12 +616,14 @@ priv fn action(mut a: App, line: str) needs { Native } {
         request(mut a.panes[id],hidden,true)
         let _ = Native.send("refresh","")
     } else if cmd == "open" {
-        if a.panes[id].pending && (a.panes[id].auto_pick || i<0) {
+        // The best nested match so far is enough while the walk continues.
+        let found=a.panes[id].nested && Native.fresh(id) && i>=0
+        if a.panes[id].pending && !found && (a.panes[id].auto_pick || i<0) {
             a.panes[id].enter_pending=true
         } else if i >= 0 && i < count {
             if Native.folder(id,i) {
                 let p=a.panes[id]
-                if p.query.text=="" { browse_to(mut a,dest) }
+                if p.query.text=="" || p.nested { browse_to(mut a,dest) }
                 else {
                     let q=p.query.text
                     let head=q[0..q.len()-p.term.len()]
@@ -610,10 +632,18 @@ priv fn action(mut a: App, line: str) needs { Native } {
                     change_filter(mut a.panes[id],editor(completed,false),a.home,hidden,false)
                 }
             }
+            // Enter shows where a nested result lives. A double-click opens it.
+            else if nested_rows(a.panes[id]) && arg!="file" {
+                browse_to(mut a,parent(dest))
+                a.panes[id].desired=leaf(dest)
+            }
             else if dest.starts_with("mtp:/") { notify(mut a,"Copy the file to a local folder to open it") }
             else if document_kind(dest)!="" { open_document(mut a,document_kind(dest),dest) }
             else { let _ = Native.send("open",dest) }
         } else if a.panes[id].query.text != "" { notify(mut a,"No matching entry") }
+    } else if cmd == "nested" {
+        if arg=="" || !a.panes[id].nested { toggle_nested(mut a) }
+        if arg!="" && a.panes[id].nested { change_filter(mut a.panes[id],editor(arg,false),a.home,hidden,false) }
     } else if cmd == "filter" && arg!="" {
         change_filter(mut a.panes[id],editor(arg,false),a.home,hidden,false)
     } else if cmd == "filter" {

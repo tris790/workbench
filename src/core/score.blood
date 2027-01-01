@@ -55,3 +55,97 @@ test "packed filenames only match their comparison label" {
     assert score(names,offsets,"x",mut scores)
     assert scores[1] > 0
 }
+
+priv const NAME_BONUS: i64 = 24
+
+// Byte ranges of the space-separated terms in a query.
+priv fn split_terms(query: [u8]) -> Vec<(u64, u64)> {
+    let terms: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    while start < query.len() {
+        let end = std.bytes.find_byte(query,start,query.len(),' ')
+        if end > start { terms.push((start,end)) }
+        start = end + 1
+    }
+    terms
+}
+
+// Nested search. Every term must match the name or else the whole relative
+// path. Names win over folders, like an exact hit beside its container.
+priv fn rank(paths: [u8], offsets: [u32], leaves: [u32], query: [u8], mut scores: [i32]) -> bool {
+    if offsets.len() != scores.len() + 1 || leaves.len() != scores.len() { return false }
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let terms = split_terms(query)
+    for i in 0..scores.len() {
+        let start = offsets[i].to_u64()
+        let leaf_at = leaves[i].to_u64()
+        let end = offsets[i + 1].to_u64()
+        if start > leaf_at || leaf_at > end || end > paths.len() { return false }
+        let total: i64 = 0
+        let found = false
+        for (from,to) in terms {
+            let term = query[from..to]
+            let score: i64 = 0
+            if matcher.score_only_folded(term,paths[leaf_at..end],.Fold) is .Some(value) { score = value + NAME_BONUS }
+            else if leaf_at > start && matcher.score_only_folded(term,paths[start..end],.Fold) is .Some(value) { score = value }
+            else { found = false; break }
+            total += score
+            found = true
+        }
+        scores[i] = if found { total.to_i32() } else { std.i32.MIN }
+    }
+    true
+}
+
+@export("wb_rank")
+pub fn wb_rank(paths: [u8], offsets: [u32], leaves: [u32], query: [u8], mut scores: [i32]) -> bool {
+    rank(paths, offsets, leaves, query, mut scores)
+}
+
+// Highlight what rank matched. Terms can overlap, so sort and merge them.
+@export("wb_path_marks")
+pub fn wb_path_marks(query: [u8], path: [u8], mut positions: [u32]) -> u32 {
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let leaf_at: u64 = 0
+    for i in 0..path.len() { if path[i] == '/' { leaf_at = i + 1 } }
+    let all: Vec<u32> = []
+    for (from,to) in split_terms(query) {
+        let term = query[from..to]
+        if matcher.match_indices(term,path[leaf_at..path.len()]) is .Some(hit) {
+            for at in hit.positions { all.push((at + leaf_at).to_u32()) }
+        } else if matcher.match_indices(term,path) is .Some(hit) {
+            for at in hit.positions { all.push(at.to_u32()) }
+        } else { return 0 }
+    }
+    all.sort()
+    let n: u64 = 0
+    for at in all {
+        if n > 0 && positions[n-1] == at { continue }
+        if n == positions.len() { break }
+        positions[n] = at
+        n += 1
+    }
+    n.to_u32()
+}
+
+test "nested ranking matches every term and prefers names over folders" {
+    let paths = "main/a.csrc/main.csrc/app/x.c"
+    let offsets: [u32; 4] = [0,8,18,29]
+    let leaves: [u32; 3] = [5,12,26]
+    let scores: [i32; 3] = [0,0,0]
+    assert rank(paths,offsets,leaves,"main",mut scores)
+    assert scores[1] > scores[0] && scores[0] > 0 && scores[2] == std.i32.MIN
+    assert rank(paths,offsets,leaves," app  x ",mut scores)
+    assert scores[0] == std.i32.MIN && scores[1] == std.i32.MIN && scores[2] > 0
+    assert rank(paths,offsets,leaves,"src/ap",mut scores)
+    assert scores[1] == std.i32.MIN && scores[2] > 0
+    assert rank(paths,offsets,leaves," ",mut scores) && scores[0] == std.i32.MIN
+}
+
+test "nested highlights merge overlapping terms" {
+    let marks: [u32; 8] = [0;8]
+    assert wb_path_marks("main src ma","src/main.c",mut marks) == 7
+    for i in 0..3 { assert marks[i] == i.to_u32() }
+    for i in 3..7 { assert marks[i] == i.to_u32()+1 }
+    assert wb_path_marks("nope","src/main.c",mut marks) == 0
+}

@@ -56,7 +56,7 @@ The [architecture proposal](../assets/design/architecture.md) covers implementat
 
 - Typing in a file list immediately filters that pane. Show the bottom filter only while its query is nonempty.
 - Escape hides the filter and commits the folder it reached, keeping the highlighted entry. Erasing the last character, or Escape when the filter never left the original folder or its folder cannot be read, restores the original location, selection and scroll position.
-- Match only immediate entries of the search directory. Never recursively search descendants by default.
+- Match only immediate entries of the search directory. Never recursively search descendants by default. Ctrl+F opens the same bottom bar in yellow with an added folder tree icon and fuzzy finds in all nested folders like fzf. Spaces separate terms that must all match. Show relative paths, best match first. Enter on a file goes to its folder and selects it. Keep it extremely fast without using excessive CPU or memory. Do no work until something is typed, and free the index on close.
 - Treat both `./` and `../` as one level up, `/` as root and `~` or `~/` as home. Resolve prefixes before matching the remaining name.
 - Select the first row on initial load and the first match after filtering. Arrows change the selection.
 - During filtering, Enter on a folder completes its name and appends a slash. Continue filtering there. Ctrl+Enter commits the current folder.
@@ -92,7 +92,7 @@ These are current prototype bindings. Keep them adaptable to each OS.
 | --- | --- |
 | Undo and redo | Ctrl+Z undoes. Ctrl+Shift+Z and Ctrl+Y redo. Use Command on macOS. Keep field and document edits local. Share reversible file actions across file panes and protect changed files |
 | Commands and devices | Ctrl+Shift+P, F1 or right-click the path for commands. Alt+D for devices |
-| Navigate | Ctrl+L edits the path. Backspace or Alt+Up goes up. Alt+Left/Right goes back/forward. F5 refreshes |
+| Navigate | Ctrl+L edits the path. Ctrl+F searches nested folders. Backspace or Alt+Up goes up. Alt+Left/Right goes back/forward. F5 refreshes |
 | Browse | Arrows, Home, End, Page Up/Down and Enter. Space toggles preview. Ctrl+. toggles hidden files. Ctrl+Shift+. cancels a file operation. Escape dismisses the current interaction |
 | Focus and layouts | Tab or Shift+Tab cycles panes. Alt+1 through Alt+4 chooses one, two, three or four panes |
 | Arrange | Alt+R splits right, Alt+B splits below, Alt+S swaps and Alt+W closes the focused pane |

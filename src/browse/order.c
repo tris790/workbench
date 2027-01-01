@@ -192,6 +192,38 @@ failed:
     return NULL;
 }
 
+typedef struct {
+    uint64_t key;
+    const char *name;
+    int id;
+} Ranked;
+
+static int by_rank(const void *a, const void *b) {
+    const Ranked *x = a, *y = b;
+    if (x->key != y->key) return x->key < y->key ? 1 : -1;
+    return strcmp(x->name, y->name);
+}
+
+View *order_ranked(Directory *d, const uint64_t *keys, Revision token) {
+    View *view = new_view(d);
+    if (view) view->nested = true;
+    if (!view || !d->count) return view;
+    Ranked *rows = malloc(d->count * sizeof(*rows));
+    view->order = malloc(d->count * sizeof(int));
+    bool ok = rows && view->order;
+    if (ok) {
+        for (int i = 0; i < d->count; ++i) rows[i] = (Ranked){keys[i], filename(d, i), i};
+        qsort(rows, d->count, sizeof(*rows), by_rank);
+        for (int i = 0; i < d->count; ++i) view->order[i] = rows[i].id;
+        view->count = d->count;
+        ok = build_index(view, token);
+    }
+    free(rows);
+    if (ok) return view;
+    view_release(view);
+    return NULL;
+}
+
 View *order_matches(View *base, const char *query, Revision token) {
     if (!*query || !base->count) {
         atomic_fetch_add(&base->refs, 1);

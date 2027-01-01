@@ -30,7 +30,8 @@ priv fn update(mut a: App, now:u64) -> bool needs { Native } {
         if Native.busy(id) || a.panes[id].pos.target!=a.panes[id].pos.offset { pending=true }
     }
     let focused=a.focus
-    if a.panes[focused].enter_pending && !a.panes[focused].pending {
+    let found=a.panes[focused].nested && Native.fresh(focused) && Native.count(focused)>0
+    if a.panes[focused].enter_pending && (found || !a.panes[focused].pending) {
         a.panes[focused].enter_pending=false
         let following=std.mem.replace(mut a.panes[focused].following,"")
         if a.mode=="" {

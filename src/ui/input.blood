@@ -152,7 +152,7 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
         if a.mode=="" { a.panes[id].query_history=EditHistory {} }
         if a.drag!="" { end_drag(mut a) }
         else if a.mode!="" { dismiss(mut a) }
-        else if a.panes[id].query.text!="" { close_filter(mut a) }
+        else if filtering(a.panes[id]) { close_filter(mut a) }
         else if a.preview { action(mut a,"preview off") }
         else { action(mut a,"clear") }
         return
@@ -183,7 +183,7 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
     }
     let shift=key.starts_with("Shift+")
     let k=key.replace("Shift+","")
-    let searching=a.panes[id].query.text!=""
+    let searching=filtering(a.panes[id])
     let cmd=a.keys.get(key) ?? ""
     // An undone query hides the field. Keep its redo through modifier key
     // presses, until a different command or a new selection takes focus.
@@ -213,6 +213,7 @@ priv fn key_down(mut a: App, key: str) needs { Native } {
     }
     if searching {
         if key=="Space" { return }
+        if key=="Backspace" && a.panes[id].query.text=="" { close_filter(mut a);return }
         let q=a.panes[id].query.clone()
         if edit_key(mut q,key) {
             if q.text==a.panes[id].query.text {
@@ -236,7 +237,10 @@ priv fn edit_click(mut e: Edit, box: Rect, x: i32, extend: bool) needs { Native 
     if !extend { e.anchor=at }
 }
 
-priv fn filter_box(b: Rect) -> Rect { rect(b.x+30,b.y+b.h-BAR_HEIGHT,b.w-39,BAR_HEIGHT) }
+priv fn filter_box(p: Pane) -> Rect {
+    let icons:i32=if p.nested { 50 } else { 30 }
+    rect(p.box.x+icons,p.box.y+p.box.h-BAR_HEIGHT,p.box.w-icons-9,BAR_HEIGHT)
+}
 
 priv fn divider_at(a: App, x: i32, y: i32) -> Option<u64> {
     if preview_sidebar(a) && inside(a.preview_box,x,y) { return .None }
@@ -347,8 +351,9 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
             else { a.drag="path" }
             return
         }
-        if !right && a.panes[id].query.text!="" && inside(filter_box(b),x,y) {
-            edit_click(mut a.panes[id].query,filter_box(b),x,shift)
+        let field=filter_box(a.panes[id])
+        if !right && filtering(a.panes[id]) && inside(field,x,y) {
+            edit_click(mut a.panes[id].query,field,x,shift)
             a.drag="filter"
             return
         }
@@ -372,7 +377,7 @@ priv fn mouse_down(mut a: App, e: Input, right: bool) needs { Native } {
             pick(mut a.panes[id],at,shift&&!right,(e.mods&2)!=0&&!right,0)
         }
         if right { overlay(mut a,"context","") }
-        else if double { action(mut a,"open") }
+        else if double { action(mut a,"open file") }
         else if at>=0 && Native.picked(id,at) {
             a.drag="row"
             if group { a.pressed_name=name }
@@ -414,7 +419,7 @@ priv fn hover(a: App, e: Input) -> Hover needs { Native } {
         else if e.y<p.box.y+BAR_HEIGHT {
             if a.mode!="path" || id!=a.focus { hit.link=path_target(p,e.x) }
             hit.cursor=if hit.link.is_some() { POINTER_CURSOR } else { 1 }
-        } else if p.query.text!="" && inside(filter_box(p.box),e.x,e.y) {
+        } else if filtering(p) && inside(filter_box(p),e.x,e.y) {
             hit.cursor=1
         } else {
             let r=list_box(p)
@@ -439,7 +444,9 @@ priv fn file_target(a: App, e: Input) -> Option<u64> {
             if inside(document_area(a.panes[id].box),e.x,e.y) { return .Some(id) }
             return .None
         }
-        if a.drag!="incoming" && a.panes[id].path==a.panes[a.drag_source].path { return .None }
+        // A nested result can still move up into the folder being searched.
+        if a.drag!="incoming" && (id==a.drag_source || (!nested_rows(a.panes[a.drag_source]) &&
+            a.panes[id].path==a.panes[a.drag_source].path)) { return .None }
         return .Some(id)
     }
     .None
@@ -519,7 +526,8 @@ priv fn motion(mut a: App,e: Input) needs { Native } {
     } else if a.drag=="edit" {
         edit_click(mut a.edit,path_box(b),x,true)
     } else if a.drag=="filter" {
-        edit_click(mut a.panes[id].query,filter_box(b),x,true)
+        let field=filter_box(a.panes[id])
+        edit_click(mut a.panes[id].query,field,x,true)
     } else if a.drag=="scroll" {
         let r=list_box(a.panes[id])
         let h=std.num.max(1,r.h-thumb(a.panes[id],a.settings.row).h)
