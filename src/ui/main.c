@@ -230,9 +230,10 @@ int host_poll(Input *out, int delay) {
     case SDL_EVENT_KEY_UP:
         return e.key.key == SDLK_SPACE ? event_string(23, "Space") : 0;
     case SDL_EVENT_KEY_DOWN: {
-        // Require a deliberate press for confirmations and each undo/redo.
+        // Require a deliberate press for confirmations, undo/redo and new documents.
         if (e.key.repeat && (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER ||
-            ((e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && (e.key.key == SDLK_Z || e.key.key == SDLK_Y))))
+            ((e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && (e.key.key == SDLK_Z || e.key.key == SDLK_Y ||
+              e.key.key == SDLK_G || e.key.key == SDLK_M))))
             return 0;
         out->mods = modifiers(e.key.mod);
         char key[96];

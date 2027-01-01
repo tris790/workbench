@@ -9,8 +9,8 @@ priv fn register(mut a: App) {
     a.commands.clear()
     a.keys = []
     command(mut a,"preview","Toggle preview","Space")
-    command(mut a,"canvas","New canvas","")
-    command(mut a,"markdown","New Markdown note","")
+    command(mut a,"canvas","New canvas","Ctrl+G")
+    command(mut a,"markdown","New Markdown note","Ctrl+M")
     command(mut a,"edit-document","Edit in Markdown editor","")
     command(mut a,"maximize","Maximize or restore document","F11")
     command(mut a,"save","Save document","Ctrl+S")

@@ -16,6 +16,7 @@ Nested search follows the hidden files setting and never enters symbolic links. 
 | Switch panes or browse devices | Tab, Shift+Tab, Alt+D |
 | Jump to a folder | Click its name in the path bar |
 | Read a long name | Rest the pointer on an abbreviated file or folder to see its full name |
+| New canvas or Markdown note | Ctrl+G for a canvas, Ctrl+M for a note |
 | Search nested folders | Ctrl+F. Press it again to return to the normal filter |
 | Edit path | Click a slash or empty space in the path bar, or press Ctrl+L. Enter navigates and Escape cancels |
 | Navigate | Backspace or Alt+Up, Alt+Left/Right, Alt+Home, F5 |
@@ -50,7 +51,7 @@ On Linux and macOS, Workbench can also restore trashed items and reverse ZIP cre
 
 ## Canvas and Markdown
 
-Click the button left of a folder path or press **Alt+P**. Choose **New canvas** or **New Markdown note**. Both commands are also available in **F1** or **Ctrl+Shift+P**. A new document starts in that folder. Open several at once to keep notes beside a board.
+Press **Ctrl+G** for a new canvas or **Ctrl+M** for a new Markdown note. Both are also in quick navigation (the button left of a folder path, or **Alt+P**) and in **F1** or **Ctrl+Shift+P**. A new document starts in that folder. Open several at once to keep notes beside a board.
 
 Drag a title bar to dock or swap a document, or Alt-drag anywhere in it. **F11** or a double-click on the title toggles between a maximized document and the previous arrangement. Use Ctrl+Tab and Ctrl+Shift+Tab to move between panes while editing. Close a document with ×, Alt+W or Ctrl+W. Middle-click its title bar to close it immediately without saving.
 

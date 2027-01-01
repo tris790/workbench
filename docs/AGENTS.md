@@ -91,7 +91,7 @@ These are current prototype bindings. Keep them adaptable to each OS.
 | Task | Keys |
 | --- | --- |
 | Undo and redo | Ctrl+Z undoes. Ctrl+Shift+Z and Ctrl+Y redo. Use Command on macOS. Keep field and document edits local. Share reversible file actions across file panes and protect changed files |
-| Commands and devices | Ctrl+Shift+P, F1 or right-click the path for commands. Alt+D for devices |
+| Commands and devices | Ctrl+Shift+P, F1 or right-click the path for commands. Alt+D for devices. Ctrl+G opens a new canvas and Ctrl+M a new Markdown note |
 | Navigate | Ctrl+L edits the path. Ctrl+F searches nested folders. Backspace or Alt+Up goes up. Alt+Left/Right goes back/forward. F5 refreshes |
 | Browse | Arrows, Home, End, Page Up/Down and Enter. Space toggles preview. Ctrl+. toggles hidden files. Ctrl+Shift+. cancels a file operation. Escape dismisses the current interaction |
 | Focus and layouts | Tab or Shift+Tab cycles panes. Alt+1 through Alt+4 chooses one, two, three or four panes |

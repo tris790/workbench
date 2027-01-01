@@ -28,7 +28,9 @@ def main():
                 return state["panes"][state["focus"] - 1]
 
             try:
-                s = run("layout 1", f"cd {files}", "wait", "click 15 12")
+                s = run("layout 1", f"cd {files}", "wait", "key Ctrl+G")
+                assert len(s["panes"]) == 2 and focused(s)["document"] == "canvas", s
+                s = run("close", "click 15 12")
                 assert s["choices"][:2] == ["New canvas", "New Markdown note"]
                 s = run("click 90 80")
                 assert len(s["panes"]) == 2 and focused(s)["document"] == "canvas", s
@@ -88,7 +90,7 @@ def main():
                 s = run("key F11")
                 assert not s["expanded"] and [p["bounds"] for p in s["panes"]] == bounds, s
                 assert (files / "reopened.png").is_file()
-                s = run("key Ctrl+Shift+P", "text New Markdown", "key Enter",
+                s = run("key Ctrl+M",
                         "text # Architecture", "key Enter", "text ![diagram](diagram.png)",
                         "key Enter", "text ```python", "key Enter", "text return 42", "key Enter", "text ```")
                 assert len(s["panes"]) == 3 and focused(s)["document"] == "markdown", s
