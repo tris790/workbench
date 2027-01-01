@@ -2,11 +2,117 @@
 
 enum { SELECTING = 1, DRAG_SOURCE, DRAG_PREVIEW };
 
+// Walk the selections in document order while building one change for all.
+#define EACH(all, i, a, b)                                                                                   \
+    for (int i = 0, a, b;                                                                                    \
+         i < (int)(all)->len && (a = MIN(cursor_at(all, i).caret, cursor_at(all, i).anchor),                 \
+                                b = MAX(cursor_at(all, i).caret, cursor_at(all, i).anchor), true);           \
+         ++i)
+
 static bool insert(Markdown *m, const char *s, bool typing) {
     size_t n = strlen(s);
-    if (n > 16u << 20 || !g_utf8_validate(s, n, NULL))
+    if (n * (m->extra->len + 1) > 16u << 20) {
+        md_notice(m, "Note limit reached");
         return false;
-    return md_replace(m, MIN(m->caret, m->anchor), MAX(m->caret, m->anchor), s, n, typing);
+    }
+    if (!g_utf8_validate(s, n, NULL))
+        return false;
+    int main;
+    g_autoptr(GArray) all = md_cursors(m, &main);
+    Change c = md_change();
+    EACH(all, i, a, b) {
+        md_change_add(&c, a, b, s, n);
+    }
+    return md_apply(m, c, main, typing);
+}
+
+// A clipboard with one line per cursor, such as a copy from as many cursors,
+// gives each its own line. Anything else goes to every cursor.
+static bool paste(Markdown *m, const char *s) {
+    guint lines = 1;
+    size_t n = strlen(s);
+    if (n && s[n - 1] == '\n')
+        --n;
+    for (const char *p = s; (p = memchr(p, '\n', s + n - p)); ++p)
+        ++lines;
+    if (lines == 1 || lines != m->extra->len + 1 || !g_utf8_validate(s, n, NULL))
+        return insert(m, s, false);
+    int main;
+    g_autoptr(GArray) all = md_cursors(m, &main);
+    Change c = md_change();
+    const char *limit = s + n;
+    EACH(all, i, a, b) {
+        const char *end = memchr(s, '\n', limit - s);
+        end = end ? end : limit;
+        md_change_add(&c, a, b, s, end - s - (end > s && end[-1] == '\r'));
+        s = MIN(end + 1, limit);
+    }
+    return md_apply(m, c, main, false);
+}
+
+static bool copy(Markdown *m) {
+    int main;
+    g_autoptr(GArray) all = md_cursors(m, &main);
+    g_autoptr(GString) text = g_string_new(NULL);
+    bool any = false;
+    EACH(all, i, a, b) {
+        if (a == b)
+            continue;
+        if (any)
+            g_string_append(text, m->crlf ? "\r\n" : "\n");
+        g_string_append_len(text, m->text->str + a, b - a);
+        any = true;
+    }
+    return any && SDL_SetClipboardText(text->str);
+}
+
+static bool erase(Markdown *m, int direction, bool word) {
+    int main;
+    g_autoptr(GArray) all = md_cursors(m, &main);
+    Change c = md_change();
+    EACH(all, i, a, b) {
+        int other = a == b ? md_move(m, a, direction, word) : a;
+        md_change_add(&c, MIN(a, other), MAX(b, other), "", 0);
+    }
+    return md_apply(m, c, main, false);
+}
+
+static bool newline(Markdown *m) {
+    int main;
+    g_autoptr(GArray) all = md_cursors(m, &main);
+    g_autoptr(GString) text = g_string_new(NULL);
+    Change c = md_change();
+    EACH(all, i, a, b) {
+        int start = start_of(m, md_line(m, a)), end = start;
+        while (end < a && (m->text->str[end] == ' ' || m->text->str[end] == '\t'))
+            end++;
+        g_string_assign(text, m->crlf ? "\r\n" : "\n");
+        g_string_append_len(text, m->text->str + start, end - start);
+        md_change_add(&c, a, b, text->str, text->len);
+    }
+    return md_apply(m, c, main, false);
+}
+
+// Carets sharing a line continue from the previous one's column, which also
+// avoids measuring a long line again for each.
+static bool indent(Markdown *m) {
+    int main, line = -1, column = 0, from = 0;
+    g_autoptr(GArray) all = md_cursors(m, &main);
+    Change c = md_change();
+    EACH(all, i, a, b) {
+        int next = md_line(m, a);
+        if (next != line) {
+            line = next;
+            column = 0;
+            from = start_of(m, line);
+        }
+        column += text_cells(m->text->str + from, a - from, NULL);
+        int n = 4 - column % 4;
+        md_change_add(&c, a, b, "    ", n);
+        column += n;
+        from = b;
+    }
+    return md_apply(m, c, main, false);
 }
 
 static void switch_mode(Markdown *m, int mode) {
@@ -18,6 +124,67 @@ static void switch_mode(Markdown *m, int mode) {
         md_reveal(m);
 }
 
+// Apply a change that keeps its own selections instead of trailing carets.
+static void apply_keeping(Markdown *m, Change c, GArray *all, int main) {
+    if (!md_apply(m, c, main, false)) {
+        g_array_free(all, TRUE);
+        return;
+    }
+    for (guint i = 0; i < all->len; ++i) {
+        Cursor *k = &cursor_at(all, i);
+        *k = (Cursor){md_snap(m, k->caret), md_snap(m, k->anchor), -1};
+    }
+    md_set_cursors(m, all, main);
+}
+
+// Toggle a mark or remove indentation once per line, however many carets it
+// has. Selections keep covering the same text.
+static void edit_lines(Markdown *m, int tool) {
+    int main, previous = -1, shift = 0, done = 0;
+    const char *mark = tool == LIST ? "- " : tool == HEADING ? "# " : NULL;
+    bool remove = true;
+    GArray *all = md_cursors(m, &main);
+    Change c = md_change();
+    EACH(all, i, a, b) {
+        int line = md_line(m, a), start = start_of(m, line), end = start;
+        if (line == previous)
+            continue;
+        const char *s = m->text->str;
+        if (mark) {
+            bool marked = g_str_has_prefix(s + start, mark);
+            if (previous < 0)
+                remove = marked;
+            if (marked == remove)
+                md_change_add(&c, start, start + (marked ? 2 : 0), mark, marked ? 0 : 2);
+        } else {
+            int limit = MIN(end_of(m, line), start + 4);
+            while (end < limit && s[end] == ' ')
+                ++end;
+            if (end == start && s[start] == '\t')
+                ++end;
+            if (end > start)
+                md_change_add(&c, start, end, "", 0);
+        }
+        previous = line;
+    }
+    EACH(all, i, a, b) {
+        int ends[] = {a, b};
+        for (int k = 0; k < 2; ++k) {
+            Part *p = NULL;
+            for (; done < (int)c.parts->len; ++done) {
+                p = &g_array_index(c.parts, Part, done);
+                if (ends[k] < p->at + p->removed)
+                    break;
+                shift += p->added - p->removed;
+                p = NULL;
+            }
+            ends[k] = (p ? MIN(ends[k], p->at) : ends[k]) + shift;
+        }
+        cursor_at(all, i) = (Cursor){ends[1], ends[0], -1};
+    }
+    apply_keeping(m, c, all, main);
+}
+
 // Insert a ready-to-fill Markdown construct, preserving a selection inside
 // it. With no selection the caret lands in the first editable field.
 static void format(Markdown *m, int tool) {
@@ -25,16 +192,8 @@ static void format(Markdown *m, int tool) {
         switch_mode(m, tool);
         return;
     }
-    int a = MIN(m->anchor, m->caret), b = MAX(m->anchor, m->caret);
     if (tool == LIST || tool == HEADING) {
-        int line = md_line(m, a), start = start_of(m, line);
-        const char *mark = tool == LIST ? "- " : "# ";
-        bool remove = g_str_has_prefix(m->text->str + start, mark);
-        if (md_replace(m, start, start + (remove ? 2 : 0), mark, remove ? 0 : 2, false)) {
-            int delta = remove ? -2 : 2;
-            m->anchor = MAX(start, a + delta);
-            m->caret = MAX(start, b + delta);
-        }
+        edit_lines(m, tool);
         return;
     }
     const char *before = "", *after = "";
@@ -63,24 +222,28 @@ static void format(Markdown *m, int tool) {
     default:
         return;
     }
+    int main, shift = 0;
+    GArray *all = md_cursors(m, &main);
     g_autoptr(GString) text = g_string_new(NULL);
-    const char *newline = m->crlf ? "\r\n" : "\n";
-    if (tool == FENCE && a > start_of(m, md_line(m, a)))
-        g_string_append(text, newline);
-    g_string_append(text, before);
-    int body = a + (int)text->len;
-    g_string_append_len(text, m->text->str + a, b - a);
-    g_string_append(text, after);
-    if (tool == FENCE && b < end_of(m, md_line(m, b)))
-        g_string_append(text, newline);
-    if (!insert(m, text->str, false))
-        return;
-    if (tool == HYPERLINK || tool == IMAGE_LINK)
-        m->anchor = m->caret = a + (int)text->len - 1;
-    else {
-        m->anchor = body;
-        m->caret = m->anchor + b - a;
+    const char *line_break = m->crlf ? "\r\n" : "\n";
+    Change c = md_change();
+    EACH(all, i, a, b) {
+        g_string_truncate(text, 0);
+        if (tool == FENCE && a > start_of(m, md_line(m, a)))
+            g_string_append(text, line_break);
+        g_string_append(text, before);
+        int body = a + shift + (int)text->len;
+        g_string_append_len(text, m->text->str + a, b - a);
+        g_string_append(text, after);
+        if (tool == FENCE && b < end_of(m, md_line(m, b)))
+            g_string_append(text, line_break);
+        md_change_add(&c, a, b, text->str, text->len);
+        int field = a + shift + (int)text->len - 1;
+        cursor_at(all, i) = tool == HYPERLINK || tool == IMAGE_LINK ? (Cursor){field, field, -1}
+                                                                    : (Cursor){body + b - a, body, -1};
+        shift += (int)text->len - (b - a);
     }
+    apply_keeping(m, c, all, main);
 }
 
 static bool drop(Markdown *m, const char *path) {
@@ -94,8 +257,7 @@ static bool drop(Markdown *m, const char *path) {
     g_autofree char *uri = g_uri_escape_string(dest, "/:", TRUE);
     g_autofree char *check = md_image_path(m, uri);
     if (!check) {
-        SDL_strlcpy(m->notice, "Choose a local image", sizeof m->notice);
-        m->notice_until = SDL_GetTicks() + 2400;
+        md_notice(m, "Choose a local image");
         return true;
     }
     g_strdelimit(name, "[]\r\n\\", '_');
@@ -105,7 +267,8 @@ static bool drop(Markdown *m, const char *path) {
     return insert(m, text, false);
 }
 
-static bool move_key(Markdown *m, const char *key, bool ctrl, bool shift) {
+// Move the caret that Markdown currently holds.
+static void move_caret(Markdown *m, const char *key, bool ctrl, bool shift) {
     int pos = m->caret;
     int goal = -1;
     if (!strcmp(key, "Home"))
@@ -118,16 +281,34 @@ static bool move_key(Markdown *m, const char *key, bool ctrl, bool shift) {
             pos = dir < 0 ? MIN(pos, m->anchor) : MAX(pos, m->anchor);
         else
             pos = md_move(m, pos, dir, ctrl);
-    } else if (!strcmp(key, "Up") || !strcmp(key, "Down") || !strcmp(key, "PageUp") ||
-               !strcmp(key, "PageDown")) {
+    } else {
         int lines = key[0] == 'P' ? MAX(1, m->views[SOURCE].box.h / ROW - 2) : 1;
         pos = md_vertical(m, g_str_has_suffix(key, "Up") ? -lines : lines);
         goal = m->goal_x;
-    } else
-        return false;
+    }
     m->caret = pos;
     if (!shift)
         m->anchor = pos;
+    m->goal_x = goal;
+}
+
+static bool move_key(Markdown *m, const char *key, bool ctrl, bool shift) {
+    static const char *const keys[] = {"Home", "End",    "Left",     "Right", "Up",
+                                       "Down", "PageUp", "PageDown", NULL};
+    if (!g_strv_contains(keys, key))
+        return false;
+    int main;
+    GArray *all = md_cursors(m, &main);
+    for (guint i = 0; i < all->len; ++i) {
+        Cursor *c = &cursor_at(all, i);
+        m->caret = c->caret;
+        m->anchor = c->anchor;
+        m->goal_x = c->goal;
+        move_caret(m, key, ctrl, shift);
+        *c = (Cursor){m->caret, m->anchor, m->goal_x};
+    }
+    md_set_cursors(m, all, main);
+    int goal = m->goal_x;
     md_reveal(m);
     m->goal_x = goal;
     return true;
@@ -169,61 +350,45 @@ static bool on_key(Markdown *m, const char *name) {
         return read_key(m, key);
     if (move_key(m, key, ctrl, shift))
         return true;
-    int a = MIN(m->caret, m->anchor), b = MAX(m->caret, m->anchor);
-    if (!strcmp(key, "Backspace") || !strcmp(key, "Delete")) {
-        if (a == b) {
-            if (key[0] == 'B')
-                a = md_move(m, a, -1, ctrl);
-            else
-                b = md_move(m, b, 1, ctrl);
-        }
-        return md_replace(m, a, b, "", 0, false);
-    }
+    if (!strcmp(key, "Backspace") || !strcmp(key, "Delete"))
+        return erase(m, key[0] == 'B' ? -1 : 1, ctrl);
     if (!strcmp(name, "Ctrl+A")) {
+        g_array_set_size(m->extra, 0);
         m->anchor = 0;
         m->caret = m->text->len;
         md_reveal(m);
-    } else if (!strcmp(name, "Ctrl+C") || !strcmp(name, "Ctrl+X")) {
-        if (a == b)
-            return false;
-        g_autofree char *selection = g_strndup(m->text->str + a, b - a);
-        if (SDL_SetClipboardText(selection) && !strcmp(name, "Ctrl+X"))
-            return insert(m, "", false);
-    } else if (!strcmp(name, "Ctrl+V")) {
+    } else if (!strcmp(name, "Ctrl+D"))
+        md_next_match(m);
+    else if (!strcmp(name, "Ctrl+Shift+L"))
+        md_all_matches(m);
+    else if (!strcmp(name, "Ctrl+L"))
+        md_select_lines(m);
+    else if (!strcmp(name, "Ctrl+C"))
+        return copy(m);
+    else if (!strcmp(name, "Ctrl+X"))
+        return copy(m) && insert(m, "", false);
+    else if (!strcmp(name, "Ctrl+V")) {
         char *clipboard = SDL_GetClipboardText();
-        bool pasted = clipboard && *clipboard && insert(m, clipboard, false);
+        bool pasted = clipboard && *clipboard && paste(m, clipboard);
         SDL_free(clipboard);
         return pasted;
     } else if (!strcmp(name, "Ctrl+Z") || !strcmp(name, "Ctrl+Y") || !strcmp(name, "Ctrl+Shift+Z"))
         md_history(m, strcmp(name, "Ctrl+Z") != 0);
     else if (!strcmp(name, "Ctrl+B") || !strcmp(name, "Ctrl+I") || !strcmp(name, "Ctrl+K"))
         format(m, *key == 'B' ? BOLD : *key == 'I' ? ITALIC : HYPERLINK);
-    else if (!strcmp(key, "Enter")) {
-        int start = start_of(m, md_line(m, a)), end = start;
-        while (end < a && (m->text->str[end] == ' ' || m->text->str[end] == '\t'))
-            end++;
-        g_autoptr(GString) text = g_string_new(m->crlf ? "\r\n" : "\n");
-        g_string_append_len(text, m->text->str + start, end - start);
-        return insert(m, text->str, false);
-    } else if (!strcmp(key, "Tab")) {
-        int start = start_of(m, md_line(m, a));
-        if (shift) {
-            int end = start;
-            while (end < end_of(m, md_line(m, a)) && end - start < 4 && m->text->str[end] == ' ')
-                ++end;
-            if (end == start && m->text->str[start] == '\t')
-                ++end;
-            if (md_replace(m, start, end, "", 0, false)) {
-                m->caret = MAX(start, b - (end - start));
-                m->anchor = MAX(start, a - (end - start));
-            }
-        } else {
-            int n = 4 - text_cells(m->text->str + start, a - start, NULL) % 4;
-            return md_replace(m, a, b, "    ", n, false);
-        }
+    else if (!strcmp(key, "Enter"))
+        return newline(m);
+    else if (!strcmp(key, "Tab")) {
+        if (!shift)
+            return indent(m);
+        edit_lines(m, EDIT);
     } else if (!strcmp(key, "Escape")) {
+        // Like VS Code, drop the other cursors before the selection.
         m->drag = 0;
-        m->anchor = m->caret;
+        if (m->extra->len)
+            g_array_set_size(m->extra, 0);
+        else
+            m->anchor = m->caret;
         md_reveal(m);
     } else
         return false;
@@ -264,6 +429,7 @@ static bool press(Markdown *m, Rect area, const Input *e) {
         return false;
 
     int pos = md_hit(m, e->x, e->y);
+    g_array_set_size(m->extra, 0);
     m->caret = pos;
     if (!(e->mods & 1))
         m->anchor = pos;
@@ -272,13 +438,7 @@ static bool press(Markdown *m, Rect area, const Input *e) {
         m->anchor = start_of(m, line);
         m->caret = line + 1 < line_count(m) ? start_of(m, line + 1) : end_of(m, line);
     } else if (e->clicks == 2) {
-        int line = md_line(m, pos);
-        if (pos == end_of(m, line) && pos > start_of(m, line))
-            pos = md_move(m, pos, -1, false);
-        if (pos < end_of(m, line)) {
-            m->caret = md_move(m, pos, 1, true);
-            m->anchor = md_move(m, m->caret, -1, true);
-        }
+        md_select_word(m, pos);
     } else
         m->drag = SELECTING;
     md_reveal(m);

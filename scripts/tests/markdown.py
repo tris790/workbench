@@ -57,6 +57,21 @@ key Ctrl+Z
 state
 save-as roundtrip.md
 wait
+key Ctrl+Home
+key Ctrl+L
+key Ctrl+Right
+key Ctrl+Home
+key Ctrl+Right
+key Ctrl+D
+text é
+key Ctrl+Home
+key Down
+key Shift+Right
+key Ctrl+D
+state
+text *
+save-as cursors.md
+wait
 quit
 """
     script = root / "edit.wb"
@@ -67,7 +82,11 @@ quit
     states = [json.loads(line) for line in output.splitlines()]
     assert not any(s["error"] for s in states), states
     panes = [s["panes"][s["focus"] - 1] for s in states]
-    assert [p["modified"] for p in panes] == [False, True, False, False], panes
+    assert [p["modified"] for p in panes] == [False, True, False, False, True], panes
+    # Ctrl+L stays in the note, where the path bar would otherwise take it.
+    assert not states[-1]["mode"] and panes[-1]["status"] == "2 cursors", states[-1]
+    edited = (data + b"X").replace(b"Design", "é".encode()).replace(b"- ", b"* ")
+    assert (root / "cursors.md").read_bytes() == edited
     assert (root / "result.md").read_bytes() == (root / "roundtrip.md").read_bytes() == data + b"X"
     x, y, w, h = panes[0]["bounds"]
     for name in ("split.png", "read.png"):

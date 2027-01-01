@@ -18,7 +18,7 @@ Nested search follows the hidden files setting and never enters symbolic links. 
 | Read a long name | Rest the pointer on an abbreviated file or folder to see its full name |
 | New canvas or Markdown note | Ctrl+G for a canvas, Ctrl+M for a note |
 | Search nested folders | Ctrl+F. Press it again to return to the normal filter |
-| Edit path | Click a slash or empty space in the path bar, or press Ctrl+L. Enter navigates and Escape cancels |
+| Edit path | Click a slash or empty space in the path bar, or press Ctrl+L in a file pane. Enter navigates and Escape cancels |
 | Navigate | Backspace or Alt+Up, Alt+Left/Right, Alt+Home, F5 |
 | Select | Arrows, Home, End, Page Up/Down, Shift range, Ctrl-click, Ctrl+A |
 | Open | Enter or double-click. Boards and Markdown notes open in Workbench. Other files use their associated application |
@@ -95,6 +95,17 @@ Use **Export PNG** or **Ctrl+Shift+E** to save the whole drawing without the gri
 Open a `.md`, `.markdown` or `.mdown` file to edit it. To edit a different text file, select it and run **Edit in Markdown editor** from the command palette. Use **Open externally** on a Markdown file to use the system association.
 
 **Split** shows the source and live preview side by side or stacked in a narrow tile. Scrolling the source moves the preview with it. Scroll the preview independently to inspect another section. **Ctrl+E** cycles Edit, Split and Read. **Ctrl+Shift+V** toggles Read. Tab indents, Shift+Tab outdents, Ctrl+B and Ctrl+I format text, and Ctrl+K inserts a link.
+
+Edit several places at once with the VS Code shortcuts:
+
+| Action | Keys |
+| --- | --- |
+| Select the word, then add its next match | Ctrl+D. Repeat to add more. It wraps around at the end of the note |
+| Select every match | Ctrl+Shift+L |
+| Select the line, then extend by one line | Ctrl+L |
+| Return to one cursor | Escape or a click |
+
+Starting without a selection matches whole words. Select text first to match it inside words too. Case always matters. Typing, deleting, moving, formatting and pasting apply at every cursor, and one undo reverses the whole edit. Text copied from several cursors pastes back one piece per cursor when the counts match. The title bar shows how many cursors are active, up to 10,000.
 
 The preview handles common Markdown including headings, lists, quotes, emphasis, inline code and fenced code blocks. Give a fence a language name such as `python` for language-aware token coloring. The preview pane renders Markdown files the same way and colors source files with the same rules, including JavaScript, TypeScript, C#, Go, C, C++, Rust, HTML, CSS, Python, Java, shell, JSON, YAML and SQL. It shows the first 64 KiB of a file. Type `![Diagram](diagram.png)`, paste a copied Workbench image file or drop one into a note. Relative image links resolve from the saved note’s folder. Notes reference local images and do not download remote content. The UTF-8 editor preserves a leading BOM and existing CRLF line endings and supports up to 16 MiB or one million lines.
 

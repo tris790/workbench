@@ -17,7 +17,21 @@ enum {
     TITLE,
     SUBTITLE
 };
-enum { ROW = 24, PAD = 12, CACHE = 128, TOOLBAR = 34 };
+enum { ROW = 24, PAD = 12, CACHE = 128, TOOLBAR = 34, MAX_CURSORS = 10000 };
+
+typedef struct {
+    int caret, anchor, goal;
+} Cursor;
+
+// One undoable edit replaces any number of ranges, in document order. Offsets
+// refer to the text before the edit. `added` joins all replacements.
+typedef struct {
+    int at, removed, added;
+} Part;
+typedef struct {
+    GArray *parts;
+    GString *added;
+} Change;
 
 typedef struct {
     int start, fence;
@@ -56,6 +70,8 @@ struct Markdown {
     bool bom, crlf, viewer, code;
     Uint8 syntax;
     int caret, anchor, goal_x;
+    GArray *extra;
+    bool whole;
     GQueue undo, redo;
     size_t undo_bytes;
     Uint64 serial, current, saved, last_type;
@@ -82,15 +98,29 @@ static inline int end_of(Markdown *m, int i) {
     int end = start_of(m, i + 1) - 1;
     return end && m->text->str[end - 1] == '\r' ? end - 1 : end;
 }
+#define cursor_at(cursors, i) g_array_index(cursors, Cursor, i)
 static inline Row *row_at(Layout *l, int i) {
     return &g_array_index(l->rows, Row, i);
 }
 
 int md_line(Markdown *m, int pos);
-bool md_replace(Markdown *m, int a, int b, const char *s, int n, bool typing);
+int md_group(const char *p);
+bool md_edge(Markdown *m, int at);
+int md_snap(Markdown *m, int at);
+Change md_change(void);
+void md_change_add(Change *c, int a, int b, const char *s, int n);
+bool md_apply(Markdown *m, Change c, int main, bool typing);
+void md_notice(Markdown *m, const char *text);
 void md_history(Markdown *m, bool redo);
 int md_move(Markdown *m, int at, int direction, bool word);
 void md_reveal(Markdown *m);
+int md_cursor_from(const GArray *cursors, int pos);
+GArray *md_cursors(Markdown *m, int *main);
+void md_set_cursors(Markdown *m, GArray *all, int main);
+void md_next_match(Markdown *m);
+void md_all_matches(Markdown *m);
+void md_select_lines(Markdown *m);
+void md_select_word(Markdown *m, int at);
 void md_invalidate(View *v, int first, int last);
 Layout *md_layout(Markdown *m, int view, int i);
 int md_row(Layout *l, int byte);

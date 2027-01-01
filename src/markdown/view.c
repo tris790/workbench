@@ -325,6 +325,16 @@ static void paint_text(Layout *l, Row *r, int x, int y) {
     }
 }
 
+// Highlight the part of a selection on this row and return the caret position.
+static int paint_selection(Layout *l, Row *r, int from, int to, bool last, Cursor c, int x, int y) {
+    const char *text = l->text->str + r->start;
+    int px = x + host_caret((const Uint8 *)text, to - from, CLAMP(c.caret, from, to) - from,
+                            CLAMP(c.anchor, from, to) - from, &(Rect){x, y + 1, l->width, ROW - 2});
+    if (last && MIN(c.anchor, c.caret) <= to && MAX(c.anchor, c.caret) > to)
+        fill(x + text_cells(text, to - from, NULL) * ADVANCE, y + 1, ADVANCE, ROW - 2, 0x476397);
+    return px;
+}
+
 static void paint_row(Markdown *m, Layout *l, int side, int row, int x, int y, bool active) {
     Row *r = row_at(l, row);
     if (r->image) {
@@ -348,19 +358,28 @@ static void paint_row(Markdown *m, Layout *l, int side, int row, int x, int y, b
         int n = SDL_snprintf(buf, sizeof buf, "%d", index + 1);
         label(buf, x - 14 - n * ADVANCE, y + ROW / 2, n * ADVANCE, 0, active ? 0x94b2e8 : 0x6c7795);
     }
-    int caret = CLAMP(m->caret, from, to) - from;
-    int anchor = CLAMP(m->anchor, from, to) - from;
-    int px = x;
-    if (caret != anchor || current)
-        px += host_caret((const Uint8 *)l->text->str + r->start, to - from, caret, anchor,
-                         &(Rect){x, y + 1, l->width, ROW - 2});
-    if (last && MIN(m->anchor, m->caret) <= to && MAX(m->anchor, m->caret) > to) {
-        int n = text_cells(l->text->str + r->start, to - from, NULL);
-        fill(x + n * ADVANCE, y + 1, ADVANCE, ROW - 2, 0x476397);
+    int px = x, near = md_cursor_from(m->extra, from);
+    for (int i = near; i < (int)m->extra->len; ++i) {
+        Cursor c = cursor_at(m->extra, i);
+        if (MIN(c.caret, c.anchor) > to)
+            break;
+        if (c.caret != c.anchor)
+            paint_selection(l, r, from, to, last, c, x, y);
     }
+    if (current ||
+        (m->caret != m->anchor && MAX(m->caret, m->anchor) >= from && MIN(m->caret, m->anchor) <= to))
+        px = paint_selection(l, r, from, to, last, (Cursor){m->caret, m->anchor, -1}, x, y);
     if (m->text->len == 0)
         label("Write Markdown…", x + 3, y + ROW / 2, l->width - 3, 0, 0x7986a3);
     paint_text(l, r, x, y);
+    for (int i = near; m->focused && m->blink && i < (int)m->extra->len; ++i) {
+        Cursor c = cursor_at(m->extra, i);
+        if (MIN(c.caret, c.anchor) > to)
+            break;
+        if (c.caret >= from && (c.caret < to || (last && c.caret == to)))
+            fill(paint_selection(l, r, from, to, false, (Cursor){c.caret, c.caret, -1}, x, y), y + 2, 2,
+                 ROW - 4, 0xa6c7ff);
+    }
     if (current && m->focused) {
         if (m->composition) {
             int w = MIN(text_width(m->composition, 0), v->box.x + v->box.w - px);
@@ -483,6 +502,10 @@ bool markdown_tick(Markdown *m) {
 const char *markdown_status(Markdown *m) {
     if (m->notice_until)
         return m->notice;
+    if (m->extra->len) {
+        SDL_snprintf(m->status, sizeof m->status, "%u cursors", m->extra->len + 1);
+        return m->status;
+    }
 
     int i = md_line(m, m->caret);
     int col = text_cells(m->text->str + start_of(m, i), m->caret - start_of(m, i), NULL);

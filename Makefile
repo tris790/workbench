@@ -97,10 +97,13 @@ else
 endif
 
 .PHONY: check-documents
-check-documents: all $(BUILD)/test-canvas
+check-documents: all $(BUILD)/test-canvas $(BUILD)/test-cursors
 	$(BUILD)/test-canvas
+	$(BUILD)/test-cursors
 	python3 scripts/test-documents.py $(APP)
 	python3 scripts/tests/markdown.py $(APP)
 
 $(BUILD)/test-canvas: scripts/tests/canvas.c $(filter $(BUILD)/canvas/%,$(OBJECTS)) $(BUILD)/preview/inspect.o $(BUILD)/preview/media.o
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(BUILD)/test-cursors: scripts/tests/cursors.c $(filter $(BUILD)/markdown/%,$(OBJECTS)) $(BUILD)/core/syntax.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@

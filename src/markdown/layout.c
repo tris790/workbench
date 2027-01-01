@@ -13,6 +13,12 @@ static void clear(Layout *l) {
 }
 
 void md_invalidate(View *v, int first, int last) {
+    if (last - first < CACHE) {
+        for (int i = first; i <= last; i++)
+            if (v->cache[i % CACHE].index == i)
+                clear(&v->cache[i % CACHE]);
+        return;
+    }
     for (int i = 0; i < CACHE; i++) {
         Layout *l = v->cache + i;
         if (l->index >= first && l->index <= last)
